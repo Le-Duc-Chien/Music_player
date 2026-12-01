@@ -12,6 +12,10 @@ const envSchema = z.object({
     .optional()
     .transform((v) => v === 'true'),
   COOKIE_SAME_SITE: z.enum(['lax', 'strict', 'none']).default('lax'),
+  STORAGE_ROOT: z.string().default('./storage'),
+  MAX_UPLOAD_FILE_SIZE_MB: z.coerce.number().int().min(1).max(500).default(100),
+  MAX_COVER_SIZE_MB: z.coerce.number().int().min(1).max(20).default(5),
+  MAX_BATCH_UPLOAD_FILES: z.coerce.number().int().min(1).max(50).default(20),
 });
 
 const parsed = envSchema.safeParse(process.env);

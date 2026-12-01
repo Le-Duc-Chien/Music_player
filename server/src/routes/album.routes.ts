@@ -15,6 +15,7 @@ albumRouter.use(requireAuth);
 
 albumRouter.get('/', validateQuery(listAlbumsQuerySchema), albumController.list);
 albumRouter.get('/:id', validateParams(uuidParamSchema), albumController.getById);
+albumRouter.get('/:id/songs', validateParams(uuidParamSchema), albumController.listSongs);
 albumRouter.post('/', requireCsrf, validateBody(createAlbumSchema), albumController.create);
 albumRouter.patch(
   '/:id',

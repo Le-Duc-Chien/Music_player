@@ -1,5 +1,6 @@
 import type { NextFunction, Request, Response } from 'express';
 import { Prisma } from '@prisma/client';
+import { MulterError } from 'multer';
 import { ZodError } from 'zod';
 import { AppError } from '../utils/errors.js';
 import { sendError } from '../utils/response.js';
@@ -12,6 +13,16 @@ export function notFoundHandler(_req: Request, res: Response) {
 export function errorHandler(err: unknown, _req: Request, res: Response, _next: NextFunction) {
   if (err instanceof AppError) {
     return sendError(res, err.statusCode, err.code, err.message, err.details);
+  }
+
+  if (err instanceof MulterError) {
+    if (err.code === 'LIMIT_FILE_SIZE') {
+      return sendError(res, 413, 'FILE_TOO_LARGE', 'File vượt quá dung lượng cho phép.');
+    }
+    if (err.code === 'LIMIT_FILE_COUNT') {
+      return sendError(res, 400, 'TOO_MANY_FILES', 'Vượt quá số lượng file cho phép trong một lần tải.');
+    }
+    return sendError(res, 400, 'UPLOAD_ERROR', err.message);
   }
 
   if (err instanceof ZodError) {

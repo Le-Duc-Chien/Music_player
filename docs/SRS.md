@@ -64,7 +64,8 @@
 
 - **Phase 1 (Hoàn thành):** UI Foundation + Mock Data + Responsive + Spotify-style Profile.
 - **Phase 2 (Hoàn thành):** Backend Node.js + Express + TypeScript + PostgreSQL + Prisma ORM + Auth (Argon2id, HttpOnly Cookie Session, CSRF, Rate Limit) + RBAC + CRUD Users/Albums/Songs (metadata) + Kết nối Frontend + Automated Tests (`10/10` PASS).
-- **Phase 3 (Tiếp theo — chờ phê duyệt):** Cloud Storage Pipeline (`storage/`), Upload đa file thực tế, kiểm tra magic bytes/checksum SHA-256, `music-metadata`, `covers/embedded/` & `covers/manual/`.
+- **Phase 3 (Hoàn thành):** Storage Abstraction Layer (`STORAGE_ROOT`), Upload đa file thực tế (`MP3`, `WAV`, `FLAC`, `M4A`), kiểm tra magic bytes (`file-type`), trích xuất metadata & ảnh bìa nhúng (`music-metadata`), kiểm tra trùng lặp SHA-256, quản lý ảnh bìa thủ công ưu tiên hơn ảnh nhúng, xóa mềm (`music/` → `trash/`), khôi phục & xóa vĩnh viễn an toàn + Kết nối `UploadPage.tsx` (`16/16` tests PASS, `5/5` E2E PASS).
+- **Phase 4 (Tiếp theo — chờ phê duyệt):** HTML5 Audio API & Authenticated HTTP Range Streaming (`206 Partial Content`).
 - **Phase 4:** HTML5 Audio API & Authenticated HTTP Range Streaming (`206 Partial Content`) cho Member & Guest Share Links.
 - **Phase 5:** Hoàn thiện UI Sharing (Guest View + tạo/thu hồi link), History bền vững & Cơ chế Backup/Restore 0 USD.
 - **Phase 6:** Docker Compose + Caddy + DuckDNS + Let's Encrypt trên Oracle Cloud Always Free & Kiểm thử toàn diện.

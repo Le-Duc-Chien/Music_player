@@ -25,6 +25,15 @@ export const albumController = {
     }
   },
 
+  async listSongs(req: Request, res: Response, next: NextFunction) {
+    try {
+      const album = await albumService.getById(req.user!, String(req.params.id));
+      return sendSuccess(res, album.songs);
+    } catch (err) {
+      return next(err);
+    }
+  },
+
   async create(req: Request, res: Response, next: NextFunction) {
     try {
       const created = await albumService.create(req.user!, req.body);

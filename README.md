@@ -3,8 +3,8 @@
 Website nghe nhạc cá nhân & nhóm nhỏ vận hành **100% trên Cloud** (mục tiêu chi phí **0 USD/tháng**, Strict Free-Tier), giao diện Dark Mode lấy cảm hứng từ Spotify.
 
 > **Trạng thái hiện tại:**
-> - **Đã hoàn thành:** **Phase 1 (UI Foundation)** & **Phase 2 (Backend Express + TypeScript + PostgreSQL + Prisma ORM + Argon2id + HttpOnly Cookie Session + CSRF + RBAC + Frontend Integration)**.
-> - **Chưa triển khai (Chờ phê duyệt):** Phase 3 (Upload file nhạc vật lý & Cloud Storage), Phase 4 (HTTP Range Audio Streaming), Phase 5 (Guest Share Links & Backup Scripts), Phase 6 (Docker Compose + Caddy + DuckDNS + Let's Encrypt trên Oracle Cloud Always Free).
+> - **Đã hoàn thành:** **Phase 1 (UI Foundation)**, **Phase 2 (Backend Express + PostgreSQL + Prisma + Auth/RBAC)** & **Phase 3 (Real Multi-file Upload + Metadata Extraction + Artwork + SHA-256 Duplicate Detection + Cloud-Ready Storage Abstraction)**.
+> - **Chưa triển khai (Chờ phê duyệt):** Phase 4 (HTTP Range Audio Streaming), Phase 5 (Guest Share Links & Backup Scripts), Phase 6 (Docker Compose + Caddy + DuckDNS + Let's Encrypt trên Oracle Cloud Always Free).
 
 ## Tính năng đã hoàn thành (Phase 1 — Mock UI)
 

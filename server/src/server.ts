@@ -1,11 +1,16 @@
 import { env } from './config/env.js';
 import { prisma } from './config/prisma.js';
+import { getStorage } from './storage/storage.factory.js';
 import { createApp } from './app.js';
 
 const app = createApp();
 
+await getStorage().ensureDirectories();
+
 const server = app.listen(env.PORT, () => {
-  console.log(`[my-music-server] Listening on http://localhost:${env.PORT} (${env.NODE_ENV})`);
+  console.log(
+    `[my-music-server] Listening on http://localhost:${env.PORT} (${env.NODE_ENV}) | storage=${getStorage().getRootDir()}`
+  );
 });
 
 const shutdown = async () => {

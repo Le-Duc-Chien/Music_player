@@ -392,9 +392,8 @@ export function AdminPage() {
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
             <p className="leading-relaxed">
               <strong className="text-white">Lưu ý quyền Admin:</strong> Hành động{' '}
-              <strong className="text-rose-300">Xóa vĩnh viễn</strong> sẽ xóa hoàn toàn bản ghi và
-              file nhạc khỏi máy chủ (không thể khôi phục). Ở Phase 1, thao tác này được mô phỏng
-              trên dữ liệu phiên hiện tại.
+              <strong className="text-rose-300">Xóa vĩnh viễn</strong> sẽ xóa hoàn toàn bản ghi
+              PostgreSQL và file nhạc vật lý khỏi Cloud Storage (không thể khôi phục).
             </p>
           </div>
 

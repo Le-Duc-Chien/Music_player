@@ -1,6 +1,7 @@
 import { Prisma, UserRole } from '@prisma/client';
 import { prisma } from '../config/prisma.js';
 import { ForbiddenError, NotFoundError } from '../utils/errors.js';
+import { serializeSong } from '../utils/serializers.js';
 import type { SafeUser } from '../types/express.js';
 
 export const albumService = {
@@ -65,7 +66,10 @@ export const albumService = {
       throw new ForbiddenError('Bạn không có quyền truy cập album này.');
     }
 
-    return album;
+    return {
+      ...album,
+      songs: album.songs.map(serializeSong),
+    };
   },
 
   async create(

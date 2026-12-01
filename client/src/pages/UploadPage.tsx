@@ -7,17 +7,37 @@ import {
   AlertTriangle,
   ImagePlus,
   CheckCircle2,
-  Sparkles,
-  Info,
+  RotateCcw,
+  ShieldCheck,
+  XCircle,
 } from 'lucide-react';
 import { useMusic } from '../hooks/useMusic';
 import { useToast } from '../contexts/ToastContext';
-import type { AudioFormat, Song, UploadDraftItem } from '../types/music';
-import { DEFAULT_SINGLE_COVER, PRESET_COVERS } from '../utils/artwork';
+import type { AudioFormat } from '../types/music';
+import type { ServerSongDto } from '../contexts/MusicContext';
+import { ApiError, apiUploadWithProgress } from '../services/api';
+import { DEFAULT_SINGLE_COVER } from '../utils/artwork';
 import { formatFileSize } from '../utils/format';
 
 interface UploadPageProps {
   onOpenCreateAlbum: () => void;
+}
+
+interface RealUploadItem {
+  id: string;
+  file: File;
+  coverFile?: File;
+  coverPreviewUrl: string;
+  coverSource: 'manual' | 'default';
+  fileName: string;
+  fileSize: number;
+  format: AudioFormat;
+  title: string;
+  artist: string;
+  albumId: string | null;
+  status: 'pending' | 'uploading' | 'uploaded' | 'duplicate' | 'error';
+  progress: number;
+  message?: string;
 }
 
 const SUPPORTED_EXTS: AudioFormat[] = ['MP3', 'WAV', 'FLAC', 'M4A'];
@@ -36,42 +56,21 @@ function parseTitleArtist(fileName: string): { title: string; artist: string } {
   if (parts.length >= 2) {
     return { artist: parts[0].trim(), title: parts.slice(1).join(' - ').trim() };
   }
-  return { title: base || 'Untitled Track', artist: 'Unknown Artist' };
+  return { title: base || 'Untitled Track', artist: '' };
 }
 
 export function UploadPage({ onOpenCreateAlbum }: UploadPageProps) {
-  const { albums, allSongs, addMockSongsToSession } = useMusic();
+  const { albums, registerUploadedSong } = useMusic();
   const { showToast } = useToast();
 
-  const [drafts, setDrafts] = useState<UploadDraftItem[]>([]);
+  const [items, setItems] = useState<RealUploadItem[]>([]);
   const [bulkAlbumId, setBulkAlbumId] = useState<string>('');
   const [isDragging, setIsDragging] = useState(false);
-  const [isSimulating, setIsSimulating] = useState(false);
+  const [isUploading, setIsUploading] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const checkDuplicate = (fileName: string): { isDuplicate: boolean; reason?: string } => {
-    const normalized = fileName.toLowerCase();
-    const existing = allSongs.find((s) => s.fileName.toLowerCase() === normalized);
-    if (existing) {
-      return {
-        isDuplicate: true,
-        reason: existing.isDeleted
-          ? 'File đã tồn tại trong Thùng rác Admin (không tự ý ghi đè).'
-          : 'File đã tồn tại trong thư viện (sẽ không tự ý ghi đè).',
-      };
-    }
-    const existsInDrafts = drafts.some((d) => d.fileName.toLowerCase() === normalized);
-    if (existsInDrafts) {
-      return {
-        isDuplicate: true,
-        reason: 'File bị trùng trong danh sách chờ tải lên.',
-      };
-    }
-    return { isDuplicate: false };
-  };
-
   const addFilesToQueue = (files: FileList | File[]) => {
-    const incoming: UploadDraftItem[] = [];
+    const incoming: RealUploadItem[] = [];
     let rejectedCount = 0;
 
     Array.from(files).forEach((file, idx) => {
@@ -81,21 +80,19 @@ export function UploadPage({ onOpenCreateAlbum }: UploadPageProps) {
         return;
       }
       const { title, artist } = parseTitleArtist(file.name);
-      const dup = checkDuplicate(file.name);
       const selectedAlbum = albums.find((a) => a.id === bulkAlbumId);
 
       incoming.push({
-        id: `draft-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+        id: `upload-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+        file,
+        coverPreviewUrl: selectedAlbum ? selectedAlbum.coverUrl : DEFAULT_SINGLE_COVER,
+        coverSource: 'default',
         fileName: file.name,
         fileSize: file.size,
         format,
         title,
         artist,
         albumId: bulkAlbumId || null,
-        coverUrl: selectedAlbum ? selectedAlbum.coverUrl : DEFAULT_SINGLE_COVER,
-        coverSource: selectedAlbum ? 'embedded' : 'default',
-        isDuplicate: dup.isDuplicate,
-        duplicateReason: dup.reason,
         status: 'pending',
         progress: 0,
       });
@@ -110,158 +107,160 @@ export function UploadPage({ onOpenCreateAlbum }: UploadPageProps) {
     }
 
     if (incoming.length > 0) {
-      setDrafts((prev) => [...prev, ...incoming]);
-      showToast({
-        type: 'info',
-        title: `Đã thêm ${incoming.length} file vào danh sách chờ`,
-        message: 'Bạn có thể chỉnh sửa metadata riêng cho từng bài trước khi mô phỏng tải lên.',
-      });
+      setItems((prev) => [...prev, ...incoming]);
     }
   };
 
-  const handleAddSampleFiles = () => {
-    const sampleItems: UploadDraftItem[] = [
-      {
-        id: `draft-sample-1-${Date.now()}`,
-        fileName: 'Lofi_Girl - Midnight_Study.flac',
-        fileSize: 28940697,
-        format: 'FLAC',
-        title: 'Midnight Study',
-        artist: 'Lofi Girl',
-        albumId: bulkAlbumId || albums[1]?.id || null,
-        coverUrl: PRESET_COVERS[4].url,
-        coverSource: 'embedded',
-        isDuplicate: false,
-        status: 'pending',
-        progress: 0,
-      },
-      {
-        id: `draft-sample-2-${Date.now()}`,
-        fileName: '01_Neon_Boulevard.flac',
-        fileSize: 31457280,
-        format: 'FLAC',
-        title: 'Neon Boulevard',
-        artist: 'Kairo Synth',
-        albumId: bulkAlbumId || albums[0]?.id || null,
-        coverUrl: PRESET_COVERS[1].url,
-        coverSource: 'embedded',
-        isDuplicate: true,
-        duplicateReason: 'File trùng tên với bài hát đã có trong thư viện (không tự ý ghi đè).',
-        status: 'pending',
-        progress: 0,
-      },
-      {
-        id: `draft-sample-3-${Date.now()}`,
-        fileName: 'Acoustic_Sketch_2026.m4a',
-        fileSize: 6420480,
-        format: 'M4A',
-        title: 'Acoustic Sketch 2026',
-        artist: 'Personal Recording',
-        albumId: bulkAlbumId || null,
-        coverUrl: DEFAULT_SINGLE_COVER,
-        coverSource: 'default',
-        isDuplicate: false,
-        status: 'pending',
-        progress: 0,
-      },
-    ];
-    setDrafts((prev) => [...prev, ...sampleItems]);
-    showToast({
-      type: 'info',
-      title: 'Đã thêm 3 file mẫu vào danh sách chờ',
-      message: 'Bao gồm 1 file cảnh báo trùng để kiểm tra Business Rule #10.',
-    });
+  const updateItem = (id: string, patch: Partial<RealUploadItem>) => {
+    setItems((prev) => prev.map((item) => (item.id === id ? { ...item, ...patch } : item)));
   };
 
-  const updateDraft = (id: string, patch: Partial<UploadDraftItem>) => {
-    setDrafts((prev) => prev.map((item) => (item.id === id ? { ...item, ...patch } : item)));
-  };
-
-  const removeDraft = (id: string) => {
-    setDrafts((prev) => prev.filter((item) => item.id !== id));
+  const removeItem = (id: string) => {
+    setItems((prev) => prev.filter((item) => item.id !== id));
   };
 
   const handleApplyBulkAlbum = (albumId: string) => {
     setBulkAlbumId(albumId);
     const alb = albums.find((a) => a.id === albumId);
-    setDrafts((prev) =>
-      prev.map((item) => ({
-        ...item,
-        albumId: albumId || null,
-        coverUrl:
-          item.coverSource === 'manual'
-            ? item.coverUrl
-            : alb
-              ? alb.coverUrl
-              : DEFAULT_SINGLE_COVER,
-      }))
+    setItems((prev) =>
+      prev.map((item) =>
+        item.status === 'uploaded'
+          ? item
+          : {
+              ...item,
+              albumId: albumId || null,
+              coverPreviewUrl:
+                item.coverSource === 'manual'
+                  ? item.coverPreviewUrl
+                  : alb
+                    ? alb.coverUrl
+                    : DEFAULT_SINGLE_COVER,
+            }
+      )
     );
   };
 
-  const handleManualArtwork = (draftId: string, e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleManualArtwork = (itemId: string, e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === 'string') {
-        updateDraft(draftId, { coverUrl: reader.result, coverSource: 'manual' });
+        updateItem(itemId, {
+          coverFile: file,
+          coverPreviewUrl: reader.result,
+          coverSource: 'manual',
+        });
       }
     };
     reader.readAsDataURL(file);
   };
 
-  const handleSimulateUpload = () => {
-    const validDrafts = drafts.filter((d) => !d.isDuplicate && d.status !== 'simulated');
-    if (validDrafts.length === 0) {
+  const uploadSingleItem = async (item: RealUploadItem): Promise<'uploaded' | 'duplicate' | 'error'> => {
+    updateItem(item.id, { status: 'uploading', progress: 5, message: undefined });
+
+    const formData = new FormData();
+    formData.append('file', item.file);
+    if (item.title.trim()) formData.append('title', item.title.trim());
+    if (item.artist.trim()) formData.append('artist', item.artist.trim());
+    if (item.albumId) formData.append('albumId', item.albumId);
+    if (item.coverFile) formData.append('cover', item.coverFile);
+
+    try {
+      const created = await apiUploadWithProgress<ServerSongDto>(
+        '/songs/upload',
+        formData,
+        (percent) => updateItem(item.id, { progress: percent })
+      );
+
+      registerUploadedSong(created);
+      updateItem(item.id, {
+        status: 'uploaded',
+        progress: 100,
+        title: created.title,
+        artist: created.artist,
+        coverPreviewUrl: created.coverUrl || item.coverPreviewUrl,
+        message: 'Đã lưu vào Cloud Storage & PostgreSQL.',
+      });
+      return 'uploaded';
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409) {
+        updateItem(item.id, {
+          status: 'duplicate',
+          progress: 0,
+          message: err.message,
+        });
+        return 'duplicate';
+      }
+      const msg = err instanceof ApiError ? err.message : 'Tải file lên thất bại.';
+      updateItem(item.id, {
+        status: 'error',
+        progress: 0,
+        message: msg,
+      });
+      return 'error';
+    }
+  };
+
+  const handleUploadAll = async () => {
+    if (isUploading) return;
+    const targets = items.filter((i) => i.status === 'pending' || i.status === 'error');
+    if (targets.length === 0) {
       showToast({
         type: 'warning',
-        title: 'Không có file hợp lệ để mô phỏng',
-        message: 'Hãy thêm file mới hoặc xóa file bị cảnh báo trùng trước khi tiếp tục.',
+        title: 'Không có file nào đang chờ tải lên',
       });
       return;
     }
 
-    setIsSimulating(true);
-    setDrafts((prev) =>
-      prev.map((d) => (d.isDuplicate ? d : { ...d, status: 'simulating', progress: 25 }))
-    );
+    setIsUploading(true);
+    let successCount = 0;
+    let duplicateCount = 0;
+    let errorCount = 0;
 
-    window.setTimeout(() => {
-      setDrafts((prev) =>
-        prev.map((d) => (d.isDuplicate ? d : { ...d, progress: 70 }))
-      );
-    }, 350);
+    for (const item of targets) {
+      const outcome = await uploadSingleItem(item);
+      if (outcome === 'uploaded') successCount += 1;
+      else if (outcome === 'duplicate') duplicateCount += 1;
+      else errorCount += 1;
+    }
 
-    window.setTimeout(() => {
-      const now = new Date().toISOString();
-      const newMockSongs: Song[] = validDrafts.map((d, index) => ({
-        id: `song-mock-${Date.now()}-${index}`,
-        title: d.title.trim() || d.fileName,
-        artist: d.artist.trim() || 'Unknown Artist',
-        albumId: d.albumId,
-        duration: 195 + index * 27,
-        format: d.format,
-        fileSize: d.fileSize,
-        fileName: d.fileName,
-        coverUrl: d.coverUrl,
-        addedAt: now,
-        playCount: 0,
-      }));
+    setIsUploading(false);
 
-      addMockSongsToSession(newMockSongs);
-      setDrafts((prev) =>
-        prev.map((d) => (d.isDuplicate ? d : { ...d, status: 'simulated', progress: 100 }))
-      );
-      setIsSimulating(false);
-
+    if (successCount > 0) {
       showToast({
         type: 'success',
-        title: `Mô phỏng hoàn tất (${newMockSongs.length} bài hát)`,
+        title: `Tải lên thành công ${successCount}/${targets.length} bài hát`,
         message:
-          'Phase 1 Mock UI: File chưa được lưu lên Cloud Storage (sẽ kết nối backend ở Phase 3).',
+          duplicateCount > 0 || errorCount > 0
+            ? `Trùng lặp: ${duplicateCount}, Lỗi: ${errorCount}.`
+            : 'Tất cả bài hát đã trích xuất metadata và lưu trữ an toàn.',
       });
-    }, 850);
+    } else if (duplicateCount > 0) {
+      showToast({
+        type: 'warning',
+        title: `Phát hiện ${duplicateCount} file trùng lặp (SHA-256)`,
+        message: 'Hệ thống không tự ý ghi đè file đã tồn tại.',
+      });
+    } else {
+      showToast({
+        type: 'error',
+        title: 'Tải lên thất bại',
+        message: 'Vui lòng kiểm tra lỗi chi tiết trên từng file và thử lại.',
+      });
+    }
   };
+
+  const handleRetryOne = async (item: RealUploadItem) => {
+    if (isUploading) return;
+    setIsUploading(true);
+    await uploadSingleItem(item);
+    setIsUploading(false);
+  };
+
+  const pendingOrErrorCount = items.filter(
+    (i) => i.status === 'pending' || i.status === 'error'
+  ).length;
 
   return (
     <div className="space-y-6">
@@ -270,28 +269,19 @@ export function UploadPage({ onOpenCreateAlbum }: UploadPageProps) {
         <div>
           <h1 className="text-2xl font-extrabold text-white">Tải nhạc lên</h1>
           <p className="mt-1 text-sm text-[#B3B3B3]">
-            Hỗ trợ nhiều file cùng lúc: MP3, WAV, FLAC, M4A. Chỉnh sửa riêng từng bài trước khi tải.
+            Hỗ trợ nhiều file cùng lúc: MP3, WAV, FLAC, M4A. Tự động trích xuất metadata, ảnh bìa
+            nhúng và kiểm tra trùng lặp SHA-256.
           </p>
         </div>
-
-        <button
-          type="button"
-          onClick={handleAddSampleFiles}
-          className="inline-flex w-fit items-center gap-2 rounded-full border border-[#1DB954]/40 bg-[#1DB954]/10 px-4 py-2 text-xs font-semibold text-[#1DB954] transition-colors hover:bg-[#1DB954]/20"
-        >
-          <Sparkles className="h-4 w-4" />
-          <span>Thêm 3 file mẫu để thử UI</span>
-        </button>
       </div>
 
-      {/* Phase 1 Transparency Notice */}
-      <div className="flex items-start gap-3 rounded-xl border border-sky-500/20 bg-sky-500/10 p-3.5 text-xs text-sky-200">
-        <Info className="mt-0.5 h-4 w-4 shrink-0 text-sky-400" />
+      {/* Phase 3 Cloud Storage Notice */}
+      <div className="flex items-start gap-3 rounded-xl border border-[#1DB954]/25 bg-[#1DB954]/10 p-3.5 text-xs text-emerald-100">
+        <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-[#1DB954]" />
         <p className="leading-relaxed">
-          <strong className="font-semibold text-white">Chế độ Phase 1 (Mock UI):</strong> Giao diện
-          cho phép kéo thả, kiểm tra trùng tên, chỉnh sửa metadata, chọn ảnh bìa thủ công và mô phỏng
-          tiến trình tải lên trong phiên hiện tại. Lưu file thực tế lên Cloud Storage trên Cloud
-          Server sẽ được triển khai ở Phase 3.
+          <strong className="font-semibold text-white">Phase 3 — Real Upload & Cloud Storage:</strong>{' '}
+          File được kiểm tra chữ ký định dạng thực (magic bytes), đặt tên UUID an toàn, trích xuất
+          metadata &amp; ảnh bìa nhúng trên server và lưu bản ghi vào PostgreSQL.
         </p>
       </div>
 
@@ -318,9 +308,9 @@ export function UploadPage({ onOpenCreateAlbum }: UploadPageProps) {
         <div className="mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-[#242424] text-[#1DB954]">
           <UploadCloud className="h-7 w-7" />
         </div>
-        <h2 className="text-base font-bold text-white">Kéo & thả file nhạc vào đây</h2>
+        <h2 className="text-base font-bold text-white">Kéo &amp; thả file nhạc vào đây</h2>
         <p className="mt-1 text-xs text-[#B3B3B3]">
-          Hỗ trợ nhiều file định dạng MP3, WAV, FLAC, M4A
+          Hỗ trợ nhiều file định dạng MP3, WAV, FLAC, M4A (tối đa 100 MB/file)
         </p>
         <input
           ref={fileInputRef}
@@ -337,10 +327,11 @@ export function UploadPage({ onOpenCreateAlbum }: UploadPageProps) {
         />
         <button
           type="button"
+          disabled={isUploading}
           onClick={() => fileInputRef.current?.click()}
-          className="mt-4 rounded-full bg-white px-5 py-2 text-sm font-bold text-black transition-colors hover:bg-white/90"
+          className="mt-4 rounded-full bg-white px-5 py-2 text-sm font-bold text-black transition-colors hover:bg-white/90 disabled:opacity-50"
         >
-          Chọn file từ máy tính
+          Chọn file từ thiết bị
         </button>
       </div>
 
@@ -352,6 +343,7 @@ export function UploadPage({ onOpenCreateAlbum }: UploadPageProps) {
           </label>
           <select
             value={bulkAlbumId}
+            disabled={isUploading}
             onChange={(e) => handleApplyBulkAlbum(e.target.value)}
             className="rounded-lg border border-white/10 bg-[#242424] px-3 py-2 text-sm text-white outline-none focus:border-[#1DB954]"
           >
@@ -366,8 +358,9 @@ export function UploadPage({ onOpenCreateAlbum }: UploadPageProps) {
 
         <button
           type="button"
+          disabled={isUploading}
           onClick={onOpenCreateAlbum}
-          className="inline-flex w-fit items-center gap-1.5 rounded-full border border-white/15 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-white/10"
+          className="inline-flex w-fit items-center gap-1.5 rounded-full border border-white/15 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-white/10 disabled:opacity-50"
         >
           <Plus className="h-3.5 w-3.5" />
           <span>Tạo album mới ngay</span>
@@ -375,32 +368,34 @@ export function UploadPage({ onOpenCreateAlbum }: UploadPageProps) {
       </div>
 
       {/* Pending File List */}
-      {drafts.length > 0 && (
+      {items.length > 0 && (
         <section className="space-y-3">
           <div className="flex items-center justify-between">
             <h2 className="text-base font-bold text-white">
-              Danh sách chờ tải lên ({drafts.length} file)
+              Danh sách tải lên ({items.length} file)
             </h2>
             <button
               type="button"
-              onClick={() => setDrafts([])}
-              disabled={isSimulating}
+              onClick={() => setItems([])}
+              disabled={isUploading}
               className="text-xs font-semibold text-[#B3B3B3] hover:text-rose-400 disabled:opacity-40"
             >
-              Xóa tất cả
+              Xóa danh sách
             </button>
           </div>
 
           <div className="space-y-3">
-            {drafts.map((item) => (
+            {items.map((item) => (
               <div
                 key={item.id}
                 className={`rounded-2xl border p-4 ${
-                  item.isDuplicate
+                  item.status === 'duplicate'
                     ? 'border-amber-500/40 bg-amber-500/5'
-                    : item.status === 'simulated'
-                      ? 'border-[#1DB954]/40 bg-[#1DB954]/5'
-                      : 'border-white/10 bg-[#181818]'
+                    : item.status === 'error'
+                      ? 'border-rose-500/40 bg-rose-500/5'
+                      : item.status === 'uploaded'
+                        ? 'border-[#1DB954]/40 bg-[#1DB954]/5'
+                        : 'border-white/10 bg-[#181818]'
                 }`}
               >
                 <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
@@ -408,30 +403,28 @@ export function UploadPage({ onOpenCreateAlbum }: UploadPageProps) {
                   <div className="flex items-center gap-3 lg:w-24 lg:flex-col lg:items-center">
                     <div className="relative h-20 w-20 shrink-0 overflow-hidden rounded-xl bg-[#242424]">
                       <img
-                        src={item.coverUrl}
+                        src={item.coverPreviewUrl}
                         alt={item.title}
                         className="h-full w-full object-cover"
                       />
-                      <label
-                        title="Tải ảnh bìa thủ công (ưu tiên hơn ảnh nhúng)"
-                        className="absolute inset-0 flex cursor-pointer flex-col items-center justify-center bg-black/60 text-[10px] font-medium text-white opacity-0 transition-opacity hover:opacity-100"
-                      >
-                        <ImagePlus className="mb-0.5 h-4 w-4" />
-                        <span>Đổi ảnh</span>
-                        <input
-                          type="file"
-                          accept="image/*"
-                          onChange={(e) => handleManualArtwork(item.id, e)}
-                          className="hidden"
-                        />
-                      </label>
+                      {item.status !== 'uploaded' && (
+                        <label
+                          title="Tải ảnh bìa thủ công (ưu tiên hơn ảnh nhúng)"
+                          className="absolute inset-0 flex cursor-pointer flex-col items-center justify-center bg-black/60 text-[10px] font-medium text-white opacity-0 transition-opacity hover:opacity-100"
+                        >
+                          <ImagePlus className="mb-0.5 h-4 w-4" />
+                          <span>Đổi ảnh</span>
+                          <input
+                            type="file"
+                            accept="image/jpeg,image/png,image/webp"
+                            onChange={(e) => handleManualArtwork(item.id, e)}
+                            className="hidden"
+                          />
+                        </label>
+                      )}
                     </div>
                     <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-medium text-[#B3B3B3]">
-                      {item.coverSource === 'manual'
-                        ? 'Ảnh thủ công'
-                        : item.coverSource === 'embedded'
-                          ? 'Ảnh nhúng'
-                          : 'Mặc định'}
+                      {item.coverSource === 'manual' ? 'Ảnh thủ công' : 'Tự động'}
                     </span>
                   </div>
 
@@ -451,45 +444,68 @@ export function UploadPage({ onOpenCreateAlbum }: UploadPageProps) {
                         </span>
                       </div>
 
-                      <button
-                        type="button"
-                        onClick={() => removeDraft(item.id)}
-                        disabled={isSimulating}
-                        className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-[#B3B3B3] hover:bg-rose-500/15 hover:text-rose-400"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                        <span>Xóa</span>
-                      </button>
+                      <div className="flex items-center gap-2">
+                        {item.status === 'error' && (
+                          <button
+                            type="button"
+                            disabled={isUploading}
+                            onClick={() => void handleRetryOne(item)}
+                            className="inline-flex items-center gap-1 rounded-lg bg-white/10 px-2.5 py-1 text-xs font-semibold text-white hover:bg-white/20 disabled:opacity-40"
+                          >
+                            <RotateCcw className="h-3.5 w-3.5" />
+                            <span>Thử lại</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => removeItem(item.id)}
+                          disabled={isUploading}
+                          className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-[#B3B3B3] hover:bg-rose-500/15 hover:text-rose-400 disabled:opacity-40"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          <span>Xóa</span>
+                        </button>
+                      </div>
                     </div>
 
-                    {item.isDuplicate && (
+                    {item.status === 'duplicate' && item.message && (
                       <div className="flex items-center gap-2 rounded-lg bg-amber-500/15 px-3 py-2 text-xs text-amber-300">
                         <AlertTriangle className="h-4 w-4 shrink-0" />
-                        <span>{item.duplicateReason}</span>
+                        <span>{item.message}</span>
+                      </div>
+                    )}
+
+                    {item.status === 'error' && item.message && (
+                      <div className="flex items-center gap-2 rounded-lg bg-rose-500/15 px-3 py-2 text-xs text-rose-300">
+                        <XCircle className="h-4 w-4 shrink-0" />
+                        <span>{item.message}</span>
                       </div>
                     )}
 
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                       <div>
                         <label className="mb-1 block text-[11px] font-semibold text-[#B3B3B3]">
-                          Tên bài hát
+                          Tên bài hát (để trống = đọc từ metadata)
                         </label>
                         <input
                           type="text"
+                          disabled={item.status === 'uploaded' || isUploading}
                           value={item.title}
-                          onChange={(e) => updateDraft(item.id, { title: e.target.value })}
-                          className="w-full rounded-lg border border-white/10 bg-[#242424] px-3 py-2 text-sm text-white outline-none focus:border-[#1DB954]"
+                          onChange={(e) => updateItem(item.id, { title: e.target.value })}
+                          className="w-full rounded-lg border border-white/10 bg-[#242424] px-3 py-2 text-sm text-white outline-none focus:border-[#1DB954] disabled:opacity-60"
                         />
                       </div>
                       <div>
                         <label className="mb-1 block text-[11px] font-semibold text-[#B3B3B3]">
-                          Nghệ sĩ
+                          Nghệ sĩ (để trống = đọc từ metadata)
                         </label>
                         <input
                           type="text"
+                          disabled={item.status === 'uploaded' || isUploading}
                           value={item.artist}
-                          onChange={(e) => updateDraft(item.id, { artist: e.target.value })}
-                          className="w-full rounded-lg border border-white/10 bg-[#242424] px-3 py-2 text-sm text-white outline-none focus:border-[#1DB954]"
+                          onChange={(e) => updateItem(item.id, { artist: e.target.value })}
+                          placeholder="Tự động trích xuất..."
+                          className="w-full rounded-lg border border-white/10 bg-[#242424] px-3 py-2 text-sm text-white placeholder-[#727272] outline-none focus:border-[#1DB954] disabled:opacity-60"
                         />
                       </div>
                       <div>
@@ -497,21 +513,22 @@ export function UploadPage({ onOpenCreateAlbum }: UploadPageProps) {
                           Album
                         </label>
                         <select
+                          disabled={item.status === 'uploaded' || isUploading}
                           value={item.albumId ?? ''}
                           onChange={(e) => {
                             const nextAlbumId = e.target.value || null;
                             const alb = albums.find((a) => a.id === nextAlbumId);
-                            updateDraft(item.id, {
+                            updateItem(item.id, {
                               albumId: nextAlbumId,
-                              coverUrl:
+                              coverPreviewUrl:
                                 item.coverSource === 'manual'
-                                  ? item.coverUrl
+                                  ? item.coverPreviewUrl
                                   : alb
                                     ? alb.coverUrl
                                     : DEFAULT_SINGLE_COVER,
                             });
                           }}
-                          className="w-full rounded-lg border border-white/10 bg-[#242424] px-3 py-2 text-sm text-white outline-none focus:border-[#1DB954]"
+                          className="w-full rounded-lg border border-white/10 bg-[#242424] px-3 py-2 text-sm text-white outline-none focus:border-[#1DB954] disabled:opacity-60"
                         >
                           <option value="">Chưa có album</option>
                           {albums.map((alb) => (
@@ -524,16 +541,16 @@ export function UploadPage({ onOpenCreateAlbum }: UploadPageProps) {
                     </div>
 
                     {/* Progress Bar */}
-                    {(item.status === 'simulating' || item.status === 'simulated') && (
+                    {(item.status === 'uploading' || item.status === 'uploaded') && (
                       <div className="space-y-1">
                         <div className="flex items-center justify-between text-xs">
                           <span className="flex items-center gap-1.5 font-medium text-[#1DB954]">
-                            {item.status === 'simulated' && (
+                            {item.status === 'uploaded' && (
                               <CheckCircle2 className="h-3.5 w-3.5" />
                             )}
-                            {item.status === 'simulated'
-                              ? 'Đã thêm vào danh sách mẫu (Phase 1)'
-                              : 'Đang mô phỏng tải lên...'}
+                            {item.status === 'uploaded'
+                              ? item.message ?? 'Tải lên thành công'
+                              : 'Đang tải lên & trích xuất metadata...'}
                           </span>
                           <span className="tabular-nums text-[#B3B3B3]">{item.progress}%</span>
                         </div>
@@ -555,19 +572,21 @@ export function UploadPage({ onOpenCreateAlbum }: UploadPageProps) {
           <div className="flex flex-wrap items-center justify-end gap-3 pt-2">
             <button
               type="button"
-              onClick={() => setDrafts([])}
-              disabled={isSimulating}
+              onClick={() => setItems([])}
+              disabled={isUploading}
               className="rounded-full border border-white/15 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-white/10 disabled:opacity-40"
             >
               Hủy
             </button>
             <button
               type="button"
-              onClick={handleSimulateUpload}
-              disabled={isSimulating}
+              onClick={() => void handleUploadAll()}
+              disabled={isUploading || pendingOrErrorCount === 0}
               className="rounded-full bg-[#1DB954] px-6 py-2.5 text-sm font-bold text-black transition-colors hover:bg-[#1ed760] disabled:opacity-50"
             >
-              {isSimulating ? 'Đang mô phỏng...' : 'Tải lên (Mô phỏng Phase 1)'}
+              {isUploading
+                ? 'Đang tải lên...'
+                : `Tải lên (${pendingOrErrorCount} file)`}
             </button>
           </div>
         </section>

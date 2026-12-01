@@ -1,6 +1,9 @@
 import { AudioFormat, Prisma, UserRole } from '@prisma/client';
 import { prisma } from '../config/prisma.js';
+import { getStorage } from '../storage/storage.factory.js';
+import { validateImageBuffer } from '../utils/fileValidation.js';
 import { BadRequestError, ForbiddenError, NotFoundError } from '../utils/errors.js';
+import { serializeSong } from '../utils/serializers.js';
 import type { SafeUser } from '../types/express.js';
 
 async function validateAlbumAccess(actor: SafeUser, albumId: string | null | undefined) {
@@ -13,6 +16,13 @@ async function validateAlbumAccess(actor: SafeUser, albumId: string | null | und
     throw new ForbiddenError('Bạn không có quyền gán bài hát vào album của người khác.');
   }
 }
+
+const EXT_TO_MIME: Record<string, string> = {
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  png: 'image/png',
+  webp: 'image/webp',
+};
 
 export const songService = {
   async list(
@@ -60,7 +70,7 @@ export const songService = {
     ]);
 
     return {
-      items: songs,
+      items: songs.map(serializeSong),
       meta: {
         page: params.page,
         limit: params.limit,
@@ -76,7 +86,7 @@ export const songService = {
     if (actor.role !== UserRole.ADMIN && (song.ownerId !== actor.id || song.isDeleted)) {
       throw new ForbiddenError('Bạn không có quyền truy cập bài hát này.');
     }
-    return song;
+    return serializeSong(song);
   },
 
   async create(
@@ -94,7 +104,7 @@ export const songService = {
   ) {
     await validateAlbumAccess(actor, data.albumId);
 
-    return prisma.song.create({
+    const created = await prisma.song.create({
       data: {
         title: data.title,
         artist: data.artist ?? 'Unknown Artist',
@@ -105,10 +115,11 @@ export const songService = {
         fileName: data.fileName ?? '',
         fileSize: data.fileSize ?? 0,
         coverPath: data.coverPath ?? null,
-        storagePath: null, // Phase 3
-        checksum: null, // Phase 3
+        storagePath: null,
+        checksum: null,
       },
     });
+    return serializeSong(created);
   },
 
   async update(
@@ -133,7 +144,7 @@ export const songService = {
       await validateAlbumAccess(actor, data.albumId);
     }
 
-    return prisma.song.update({
+    const updated = await prisma.song.update({
       where: { id: songId },
       data: {
         ...(data.title !== undefined ? { title: data.title } : {}),
@@ -144,6 +155,93 @@ export const songService = {
         ...(data.coverPath !== undefined ? { coverPath: data.coverPath } : {}),
       },
     });
+    return serializeSong(updated);
+  },
+
+  async updateAlbumAssignment(actor: SafeUser, songId: string, albumId: string | null) {
+    return this.update(actor, songId, { albumId });
+  },
+
+  async getCover(actor: SafeUser, songId: string): Promise<{ buffer: Buffer; mime: string }> {
+    const song = await prisma.song.findUnique({ where: { id: songId } });
+    if (!song) throw new NotFoundError('Không tìm thấy bài hát.');
+    if (actor.role !== UserRole.ADMIN && (song.ownerId !== actor.id || song.isDeleted)) {
+      throw new ForbiddenError('Bạn không có quyền truy cập ảnh bìa này.');
+    }
+
+    // Display priority: Manual artwork > Embedded artwork
+    const coverKey = song.manualCoverPath || song.embeddedCoverPath;
+    if (!coverKey) {
+      throw new NotFoundError('Bài hát chưa có ảnh bìa lưu trữ.');
+    }
+
+    const storage = getStorage();
+    const exists = await storage.exists(coverKey);
+    if (!exists) {
+      throw new NotFoundError('Không tìm thấy file ảnh bìa trên bộ nhớ.');
+    }
+
+    const buffer = await storage.readBuffer(coverKey);
+    const ext = coverKey.split('.').pop()?.toLowerCase() ?? 'jpg';
+    const mime = EXT_TO_MIME[ext] ?? 'image/jpeg';
+    return { buffer, mime };
+  },
+
+  async uploadManualCover(actor: SafeUser, songId: string, buffer: Buffer) {
+    const existing = await prisma.song.findUnique({ where: { id: songId } });
+    if (!existing) throw new NotFoundError('Không tìm thấy bài hát.');
+    if (actor.role !== UserRole.ADMIN && existing.ownerId !== actor.id) {
+      throw new ForbiddenError('Bạn không có quyền thay ảnh bìa bài hát này.');
+    }
+
+    const validImg = await validateImageBuffer(buffer);
+    const storage = getStorage();
+    const newCoverKey = await storage.saveBufferToBucket(buffer, 'covers/manual', validImg.ext);
+
+    try {
+      const updated = await prisma.song.update({
+        where: { id: songId },
+        data: { manualCoverPath: newCoverKey },
+      });
+
+      // Safely remove previous manual cover if not referenced by any other song
+      if (existing.manualCoverPath && existing.manualCoverPath !== newCoverKey) {
+        const refCount = await prisma.song.count({
+          where: { manualCoverPath: existing.manualCoverPath },
+        });
+        if (refCount === 0) {
+          await storage.deleteKey(existing.manualCoverPath).catch(() => {});
+        }
+      }
+
+      return serializeSong(updated);
+    } catch (err) {
+      await storage.deleteKey(newCoverKey).catch(() => {});
+      throw err;
+    }
+  },
+
+  async removeManualCover(actor: SafeUser, songId: string) {
+    const existing = await prisma.song.findUnique({ where: { id: songId } });
+    if (!existing) throw new NotFoundError('Không tìm thấy bài hát.');
+    if (actor.role !== UserRole.ADMIN && existing.ownerId !== actor.id) {
+      throw new ForbiddenError('Bạn không có quyền xóa ảnh bìa bài hát này.');
+    }
+
+    const oldManualKey = existing.manualCoverPath;
+    const updated = await prisma.song.update({
+      where: { id: songId },
+      data: { manualCoverPath: null },
+    });
+
+    if (oldManualKey) {
+      const refCount = await prisma.song.count({ where: { manualCoverPath: oldManualKey } });
+      if (refCount === 0) {
+        await getStorage().deleteKey(oldManualKey).catch(() => {});
+      }
+    }
+
+    return serializeSong(updated);
   },
 
   async remove(actor: SafeUser, songId: string, permanent = false) {
@@ -153,18 +251,59 @@ export const songService = {
       throw new ForbiddenError('Bạn không có quyền xóa bài hát này.');
     }
 
+    const storage = getStorage();
+
     if (permanent) {
       if (actor.role !== UserRole.ADMIN) {
         throw new ForbiddenError('Chỉ Admin mới có quyền xóa vĩnh viễn bài hát.');
       }
+
+      // Delete DB record first, then clean up physical files ONLY if unreferenced
       await prisma.song.delete({ where: { id: songId } });
+
+      if (existing.storagePath) {
+        const audioRefs = await prisma.song.count({
+          where: { storagePath: existing.storagePath },
+        });
+        if (audioRefs === 0) {
+          await storage.deleteKey(existing.storagePath).catch(() => {});
+        }
+      }
+
+      if (existing.embeddedCoverPath) {
+        const embRefs = await prisma.song.count({
+          where: { embeddedCoverPath: existing.embeddedCoverPath },
+        });
+        if (embRefs === 0) {
+          await storage.deleteKey(existing.embeddedCoverPath).catch(() => {});
+        }
+      }
+
+      if (existing.manualCoverPath) {
+        const manRefs = await prisma.song.count({
+          where: { manualCoverPath: existing.manualCoverPath },
+        });
+        if (manRefs === 0) {
+          await storage.deleteKey(existing.manualCoverPath).catch(() => {});
+        }
+      }
+
       return { permanent: true };
     }
 
-    // Soft delete (hide from normal user)
+    // Soft delete: move physical file safely to storage/trash/ (never destroy!)
+    let nextStoragePath = existing.storagePath;
+    if (existing.storagePath) {
+      nextStoragePath = await storage.moveKeyToTrash(existing.storagePath);
+    }
+
     await prisma.song.update({
       where: { id: songId },
-      data: { isDeleted: true, deletedAt: new Date() },
+      data: {
+        isDeleted: true,
+        deletedAt: new Date(),
+        storagePath: nextStoragePath,
+      },
     });
     return { permanent: false };
   },
@@ -176,9 +315,20 @@ export const songService = {
     const existing = await prisma.song.findUnique({ where: { id: songId } });
     if (!existing) throw new NotFoundError('Không tìm thấy bài hát.');
 
-    return prisma.song.update({
+    const storage = getStorage();
+    let restoredPath = existing.storagePath;
+    if (existing.storagePath && existing.storagePath.startsWith('trash/')) {
+      restoredPath = await storage.restoreKeyFromTrash(existing.storagePath);
+    }
+
+    const restored = await prisma.song.update({
       where: { id: songId },
-      data: { isDeleted: false, deletedAt: null },
+      data: {
+        isDeleted: false,
+        deletedAt: null,
+        storagePath: restoredPath,
+      },
     });
+    return serializeSong(restored);
   },
 };

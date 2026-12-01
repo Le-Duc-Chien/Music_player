@@ -1,8 +1,8 @@
 # Learning Progress — My Music
 
 ## Giai đoạn hiện tại
-- **Phase:** Phase 2 — Database & Backend (PostgreSQL + Prisma + Auth + RBAC + Frontend Integration)
-- **Trạng thái:** Hoàn thành Phase 1 & Phase 2 (`10/10` Vitest/Supertest tests PASS, `6/6` E2E browser checks PASS, build xanh cả `client/` và `server/`). **Phase 3 chưa bắt đầu (đang chờ phê duyệt).**
+- **Phase:** Phase 3 — Real Music Upload + Metadata Extraction + Cloud-Ready Storage
+- **Trạng thái:** Hoàn thành Phase 1, Phase 2 & Phase 3 (`16/16` Vitest/Supertest tests PASS, `5/5` E2E upload browser checks PASS, build xanh cả `client/` và `server/`). **Phase 4 (Audio Streaming) chưa bắt đầu (đang chờ phê duyệt).**
 - **Cập nhật lần cuối:** 2026-12-01
 
 ---
@@ -32,6 +32,13 @@
   - **REST APIs & RBAC:** `/api/auth/*`, `/api/users/*` (me + Admin list/create/role/status/delete), `/api/albums/*`, `/api/songs/*` (metadata only, ownership check, soft delete cho Member, restore & permanent delete cho Admin). Kèm Postman collection (`docs/postman_collection.json`).
   - **Frontend Integration:** Kết nối `AuthContext` & `MusicContext` với Backend qua `services/api.ts` và Vite proxy (`/api`), hỗ trợ loading state, xử lý session hết hạn (`401`), giữ nguyên 100% giao diện Phase 1.
   - **Kiểm chứng:** `npm test` (Vitest + Supertest trên PostgreSQL thật): **10/10 PASS**; `npm run build` (`client` + `server`): **0 lỗi TypeScript**; E2E browser check: **6/6 PASS**, 0 lỗi console.
+- **Hoàn thành Phase 3 (Real Upload + Metadata Extraction + Cloud-Ready Storage):**
+  - **Storage Abstraction (`server/src/storage/`):** Triển khai `IStorageProvider`, `FilesystemStorage` (cấu hình qua `STORAGE_ROOT`, sẵn sàng mount Cloud Block Volume `/srv/mymusic/storage`, gồm `music/`, `covers/embedded/`, `covers/manual/`, `temp/`, `quarantine/`, `trash/`), đặt tên UUID, chống path traversal, chống ghi đè, dọn `temp/` tự động và cơ chế bù trừ (compensation cleanup) nếu ghi DB thất bại.
+  - **Validation & Metadata (`fileValidation.ts`):** Stream upload ra đĩa qua `multer.diskStorage` (không buffer file lớn vào RAM), kiểm tra chữ ký định dạng thực (magic bytes bằng `file-type` + fallback header) cho `MP3`, `WAV`, `FLAC`, `M4A`, trích xuất metadata & ảnh bìa nhúng bằng `music-metadata`, tính **SHA-256** phát hiện file trùng lặp (kể cả khi đổi tên file hoặc khác user, không lộ thông tin riêng tư).
+  - **Artwork & Safe Deletion:** Ưu tiên hiển thị `Manual > Embedded > Default` qua endpoint xác thực `GET/POST/DELETE /api/songs/:id/cover` (tuyệt đối không lộ `storagePath` vật lý). Xóa mềm di chuyển file `music/ -> trash/`; Admin khôi phục `trash/ -> music/`; Admin xóa vĩnh viễn kiểm tra không còn bản ghi tham chiếu trước khi xóa file vật lý.
+  - **Database Migration:** `20261201143535_phase3_upload_metadata_artwork` (bổ sung `bitrate`, `sample_rate`, `original_album_title`, `album_artist`, `embedded_cover_path`, `manual_cover_path` — bảo toàn 100% dữ liệu Phase 2).
+  - **Frontend Integration:** Kết nối `UploadPage.tsx` với `POST /api/songs/upload` qua `XMLHttpRequest` có thanh tiến trình thực cho từng file, cảnh báo trùng SHA-256 (`409`), nút thử lại khi lỗi, chặn gửi trùng, và hiển thị cover qua `/api/songs/:id/cover`.
+  - **Kiểm chứng:** `16/16` Vitest/Supertest tests PASS (`api.test.ts` + `phase3.upload.test.ts`), `5/5` E2E browser upload tests PASS (`0` lỗi console), build xanh cả `client/` & `server/`.
 
 ## 2. File đã tạo và chỉnh sửa
 - Root: `.gitignore`, `.env.example`, `README.md`

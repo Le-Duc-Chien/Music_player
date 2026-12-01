@@ -70,3 +70,60 @@ export async function apiRequest<T>(path: string, options: ApiRequestOptions = {
 
   return payload.data as T;
 }
+
+export function apiUploadWithProgress<T>(
+  path: string,
+  formData: FormData,
+  onProgress?: (percent: number) => void
+): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', `${API_BASE}${path}`, true);
+    xhr.withCredentials = true;
+
+    const csrf = getCsrfToken();
+    if (csrf) {
+      xhr.setRequestHeader('X-CSRF-Token', csrf);
+    }
+
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable && onProgress) {
+        onProgress(Math.min(99, Math.round((event.loaded / event.total) * 100)));
+      }
+    };
+
+    xhr.onload = () => {
+      let payload: { data?: T; error?: { code?: string; message?: string; details?: unknown } } | null = null;
+      try {
+        payload = JSON.parse(xhr.responseText);
+      } catch {
+        payload = null;
+      }
+
+      if (xhr.status >= 200 && xhr.status < 300 && payload?.data !== undefined) {
+        onProgress?.(100);
+        resolve(payload.data);
+        return;
+      }
+
+      if (xhr.status === 401) {
+        window.dispatchEvent(new CustomEvent('mymusic:session-expired'));
+      }
+
+      reject(
+        new ApiError(
+          xhr.status,
+          payload?.error?.code ?? 'UPLOAD_ERROR',
+          payload?.error?.message ?? `Tải lên thất bại (${xhr.status})`,
+          payload?.error?.details
+        )
+      );
+    };
+
+    xhr.onerror = () => {
+      reject(new ApiError(0, 'NETWORK_ERROR', 'Lỗi kết nối mạng khi tải file lên.'));
+    };
+
+    xhr.send(formData);
+  });
+}

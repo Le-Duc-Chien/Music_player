@@ -17,7 +17,7 @@ interface ServerAlbumDto {
   updatedAt: string;
 }
 
-interface ServerSongDto {
+export interface ServerSongDto {
   id: string;
   title: string;
   artist: string;
@@ -27,7 +27,9 @@ interface ServerSongDto {
   format: AudioFormat;
   fileName: string;
   fileSize: number;
-  coverPath: string | null;
+  coverUrl?: string | null;
+  hasManualCover?: boolean;
+  hasEmbeddedCover?: boolean;
   playCount: number;
   lastPlayedAt: string | null;
   isDeleted: boolean;
@@ -73,7 +75,7 @@ function mapServerSong(dto: ServerSongDto, albumMap: Map<string, Album>): Song {
     format: dto.format,
     fileSize: dto.fileSize,
     fileName: dto.fileName || `${dto.title}.${dto.format.toLowerCase()}`,
-    coverUrl: dto.coverPath || album?.coverUrl || DEFAULT_SINGLE_COVER,
+    coverUrl: dto.coverUrl || album?.coverUrl || DEFAULT_SINGLE_COVER,
     addedAt: dto.createdAt,
     lastPlayedAt: dto.lastPlayedAt ?? undefined,
     playCount: dto.playCount,
@@ -120,6 +122,7 @@ export interface MusicContextValue {
   updateSong: (songId: string, input: UpdateSongInput) => Promise<void>;
   moveSongToAlbum: (songId: string, albumId: string | null) => Promise<void>;
   deleteSong: (songId: string) => Promise<void>;
+  registerUploadedSong: (dto: ServerSongDto) => void;
   addMockSongsToSession: (newSongs: Song[]) => Promise<void>;
 
   // Admin Controls
@@ -542,7 +545,17 @@ export function MusicProvider({ children }: { children: React.ReactNode }) {
     }
   }, [deletedSongs, permanentlyDeleteSong]);
 
-  // Phase 2: Save song metadata via POST /api/songs (physical file upload is Phase 3)
+  const registerUploadedSong = useCallback(
+    (dto: ServerSongDto) => {
+      const albumMap = new Map(albums.map((a) => [a.id, a]));
+      const mapped = mapServerSong(dto, albumMap);
+      setAllSongs((prev) => [mapped, ...prev.filter((s) => s.id !== mapped.id)]);
+      setQueueIds((prev) => [mapped.id, ...prev.filter((id) => id !== mapped.id)]);
+    },
+    [albums]
+  );
+
+  // Phase 2 fallback helper (kept for compatibility)
   const addMockSongsToSession = useCallback(
     async (newSongs: Song[]) => {
       const albumMap = new Map(albums.map((a) => [a.id, a]));
@@ -757,6 +770,7 @@ export function MusicProvider({ children }: { children: React.ReactNode }) {
     updateSong,
     moveSongToAlbum,
     deleteSong,
+    registerUploadedSong,
     addMockSongsToSession,
     restoreSong,
     restoreAllDeletedSongs,
