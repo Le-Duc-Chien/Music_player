@@ -1,6 +1,7 @@
 export type AudioFormat = 'MP3' | 'WAV' | 'FLAC' | 'M4A';
 
 export type UserRole = 'admin' | 'user';
+export type UserStatus = 'ACTIVE' | 'DISABLED';
 
 export interface UserPreferences {
   accentColor: string;
@@ -11,9 +12,11 @@ export interface UserPreferences {
 export interface AuthUser {
   id: string;
   username: string;
+  email?: string;
   displayName: string;
   bio: string;
   role: UserRole;
+  status?: UserStatus;
   avatarColor: string;
   avatarUrl?: string;
   description: string;

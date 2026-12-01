@@ -361,8 +361,8 @@ export function SettingsPage() {
           <div className="space-y-2.5 rounded-xl bg-[#121212] p-4 text-xs">
             <div className="flex items-center justify-between">
               <span className="text-[#B3B3B3]">Trạng thái Backend</span>
-              <span className="rounded-full bg-amber-500/15 px-2.5 py-0.5 font-semibold text-amber-300">
-                Phase 1 · Mock Data
+              <span className="rounded-full bg-[#1DB954]/15 px-2.5 py-0.5 font-semibold text-[#1DB954]">
+                Phase 2 · PostgreSQL Connected
               </span>
             </div>
             <div className="flex items-center justify-between">

@@ -1,17 +1,52 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import type { AuthUser, PlaybackSettings, UserPreferences, UserRole } from '../types/music';
-import {
-  DEFAULT_USER_PREFERENCES,
-  MOCK_USER_ACCOUNTS,
-  type MockUserAccount,
-} from '../services/mockUsers';
+import type { AuthUser, PlaybackSettings, UserPreferences, UserRole, UserStatus } from '../types/music';
+import { DEFAULT_USER_PREFERENCES } from '../services/mockUsers';
+import { ApiError, apiRequest, setCsrfToken } from '../services/api';
 import { useToast } from './ToastContext';
 
-const SESSION_KEY = 'my_music_auth_user_id';
-const ACCOUNTS_KEY = 'my_music_accounts_v2';
+interface ServerUserDto {
+  id: string;
+  username: string;
+  email: string;
+  displayName: string;
+  bio: string;
+  avatar: string | null;
+  avatarColor: string;
+  accentColor: string;
+  compactMode: boolean;
+  playbackSettings: Partial<PlaybackSettings> | null;
+  role: 'ADMIN' | 'MEMBER';
+  status: UserStatus;
+}
+
+function mapServerUser(dto: ServerUserDto): AuthUser {
+  const role: UserRole = dto.role === 'ADMIN' ? 'admin' : 'user';
+  return {
+    id: dto.id,
+    username: dto.username,
+    email: dto.email,
+    displayName: dto.displayName,
+    bio: dto.bio ?? '',
+    role,
+    status: dto.status,
+    avatarColor: dto.avatarColor || '#1DB954',
+    avatarUrl: dto.avatar ?? undefined,
+    description:
+      role === 'admin' ? 'Quản trị viên hệ thống My Music.' : 'Thành viên được cấp quyền.',
+    preferences: {
+      accentColor: dto.accentColor || '#1DB954',
+      compactMode: Boolean(dto.compactMode),
+      playbackSettings: {
+        ...DEFAULT_USER_PREFERENCES.playbackSettings,
+        ...(dto.playbackSettings ?? {}),
+      },
+    },
+  };
+}
 
 export interface AdminCreateUserInput {
   username: string;
+  email: string;
   password: string;
   displayName: string;
   role: UserRole;
@@ -28,67 +63,30 @@ export interface UpdateProfileInput {
 interface AuthContextValue {
   accounts: AuthUser[];
   currentUser: AuthUser | null;
+  isAuthLoading: boolean;
   isAuthenticated: boolean;
   isAdmin: boolean;
-  login: (username: string, password: string) => { ok: boolean; error?: string };
-  logout: () => void;
-  updateProfile: (input: UpdateProfileInput) => void;
-  updatePreferences: (partial: Partial<UserPreferences>) => void;
-  updateUserPlaybackSettings: (partial: Partial<PlaybackSettings>) => void;
-  // Admin-only account provisioning
-  adminCreateUser: (input: AdminCreateUserInput) => { ok: boolean; error?: string };
-  adminDeleteUser: (userId: string) => void;
+  login: (username: string, password: string) => Promise<{ ok: boolean; error?: string }>;
+  logout: () => Promise<void>;
+  refreshUsers: () => Promise<void>;
+  updateProfile: (input: UpdateProfileInput) => Promise<void>;
+  updatePreferences: (partial: Partial<UserPreferences>) => Promise<void>;
+  updateUserPlaybackSettings: (partial: Partial<PlaybackSettings>) => Promise<void>;
+  // Admin-only account management
+  adminCreateUser: (input: AdminCreateUserInput) => Promise<{ ok: boolean; error?: string }>;
+  adminUpdateUserRole: (userId: string, role: UserRole) => Promise<void>;
+  adminUpdateUserStatus: (userId: string, status: UserStatus) => Promise<void>;
+  adminDeleteUser: (userId: string) => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
-function toPublicUser(account: MockUserAccount): AuthUser {
-  return {
-    id: account.id,
-    username: account.username,
-    displayName: account.displayName,
-    bio: account.bio,
-    role: account.role,
-    avatarColor: account.avatarColor,
-    avatarUrl: account.avatarUrl,
-    description: account.description,
-    preferences: account.preferences,
-  };
-}
-
-function loadAccounts(): MockUserAccount[] {
-  try {
-    const raw = window.localStorage.getItem(ACCOUNTS_KEY);
-    if (!raw) return MOCK_USER_ACCOUNTS;
-    const parsed = JSON.parse(raw) as MockUserAccount[];
-    if (!Array.isArray(parsed) || parsed.length === 0) return MOCK_USER_ACCOUNTS;
-    return parsed;
-  } catch {
-    return MOCK_USER_ACCOUNTS;
-  }
-}
-
-function saveAccounts(accounts: MockUserAccount[]) {
-  try {
-    window.localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(accounts));
-  } catch {
-    // Ignore storage errors
-  }
-}
-
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const { showToast } = useToast();
-  const [accounts, setAccounts] = useState<MockUserAccount[]>(loadAccounts);
-  const [currentUserId, setCurrentUserId] = useState<string | null>(() => {
-    try {
-      return window.localStorage.getItem(SESSION_KEY);
-    } catch {
-      return null;
-    }
-  });
+  const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
+  const [accounts, setAccounts] = useState<AuthUser[]>([]);
+  const [isAuthLoading, setIsAuthLoading] = useState(true);
 
-  const currentAccount = accounts.find((a) => a.id === currentUserId) ?? null;
-  const currentUser = currentAccount ? toPublicUser(currentAccount) : null;
   const isAdmin = currentUser?.role === 'admin';
 
   // Apply the logged-in user's personalized accent color dynamically
@@ -97,237 +95,301 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     document.documentElement.style.setProperty('--user-accent', accent);
   }, [currentUser?.preferences.accentColor]);
 
-  const login = useCallback(
-    (username: string, password: string): { ok: boolean; error?: string } => {
-      const normalized = username.trim().toLowerCase();
-      const found = accounts.find(
-        (u) => u.username.toLowerCase() === normalized && u.password === password
-      );
-
-      if (!found) {
-        return {
-          ok: false,
-          error: 'Tên đăng nhập hoặc mật khẩu không chính xác.',
-        };
-      }
-
-      setCurrentUserId(found.id);
-      try {
-        window.localStorage.setItem(SESSION_KEY, found.id);
-      } catch {
-        // Ignore storage errors
-      }
-
-      showToast({
-        type: 'success',
-        title: `Xin chào, ${found.displayName}!`,
-        message:
-          found.role === 'admin'
-            ? 'Đã nạp không gian cá nhân & quyền Quản trị viên (Admin).'
-            : 'Đã nạp không gian nghe nhạc cá nhân của bạn.',
-      });
-
-      return { ok: true };
-    },
-    [accounts, showToast]
-  );
-
-  const logout = useCallback(() => {
-    setCurrentUserId(null);
+  const refreshUsers = useCallback(async () => {
     try {
-      window.localStorage.removeItem(SESSION_KEY);
+      const list = await apiRequest<ServerUserDto[]>('/users');
+      setAccounts(list.map(mapServerUser));
     } catch {
-      // Ignore storage errors
+      // Ignore for non-admin users
     }
-    showToast({
-      type: 'info',
-      title: 'Đã đăng xuất',
-      message: 'Dữ liệu cá nhân của bạn đã được lưu riêng cho lần đăng nhập sau.',
-    });
+  }, []);
+
+  // Restore active HttpOnly Cookie session on boot
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const res = await apiRequest<{ user: ServerUserDto; csrfToken: string }>('/auth/me', {
+          skipAuthExpiredEvent: true,
+        });
+        if (!active) return;
+        setCsrfToken(res.csrfToken);
+        const mapped = mapServerUser(res.user);
+        setCurrentUser(mapped);
+      } catch {
+        if (!active) return;
+        setCsrfToken(null);
+        setCurrentUser(null);
+      } finally {
+        if (active) setIsAuthLoading(false);
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Load admin user list when admin logs in
+  useEffect(() => {
+    if (isAdmin) {
+      void refreshUsers();
+    } else {
+      setAccounts([]);
+    }
+  }, [isAdmin, refreshUsers]);
+
+  // Handle expired sessions globally
+  useEffect(() => {
+    const onExpired = () => {
+      setCsrfToken(null);
+      setCurrentUser(null);
+      setAccounts([]);
+      showToast({
+        type: 'warning',
+        title: 'Phiên đăng nhập đã hết hạn',
+        message: 'Vui lòng đăng nhập lại để tiếp tục.',
+      });
+    };
+    window.addEventListener('mymusic:session-expired', onExpired);
+    return () => window.removeEventListener('mymusic:session-expired', onExpired);
   }, [showToast]);
 
-  const adminCreateUser = useCallback(
-    (input: AdminCreateUserInput): { ok: boolean; error?: string } => {
-      if (!isAdmin) {
-        return { ok: false, error: 'Chỉ Admin mới có quyền cấp tài khoản.' };
+  const login = useCallback(
+    async (username: string, password: string): Promise<{ ok: boolean; error?: string }> => {
+      try {
+        const res = await apiRequest<{ user: ServerUserDto; csrfToken: string }>('/auth/login', {
+          method: 'POST',
+          body: { username, password },
+          skipAuthExpiredEvent: true,
+        });
+        setCsrfToken(res.csrfToken);
+        const mapped = mapServerUser(res.user);
+        setCurrentUser(mapped);
+
+        showToast({
+          type: 'success',
+          title: `Xin chào, ${mapped.displayName}!`,
+          message:
+            mapped.role === 'admin'
+              ? 'Đã đăng nhập với quyền Quản trị viên (Admin).'
+              : 'Đã kết nối không gian nghe nhạc cá nhân.',
+        });
+        return { ok: true };
+      } catch (err) {
+        const msg = err instanceof ApiError ? err.message : 'Không thể kết nối đến máy chủ.';
+        return { ok: false, error: msg };
       }
-
-      const username = input.username.trim().toLowerCase();
-      const displayName = input.displayName.trim();
-      const password = input.password;
-
-      if (!/^[a-z0-9_.-]{3,24}$/.test(username)) {
-        return {
-          ok: false,
-          error: 'Tên đăng nhập gồm 3–24 ký tự (chữ thường, số, _, ., -).',
-        };
-      }
-      if (!displayName) {
-        return { ok: false, error: 'Vui lòng nhập tên hiển thị.' };
-      }
-      if (password.length < 4) {
-        return { ok: false, error: 'Mật khẩu tối thiểu 4 ký tự.' };
-      }
-      if (accounts.some((a) => a.username.toLowerCase() === username)) {
-        return { ok: false, error: 'Tên đăng nhập này đã tồn tại.' };
-      }
-
-      const accent = input.accentColor ?? '#1DB954';
-      const newAccount: MockUserAccount = {
-        id: `user-${Date.now()}`,
-        username,
-        password,
-        displayName,
-        bio:
-          input.role === 'admin'
-            ? 'Quản trị viên hệ thống My Music'
-            : 'Không gian nghe nhạc cá nhân',
-        role: input.role,
-        avatarColor: accent,
-        description:
-          input.role === 'admin'
-            ? 'Tài khoản Quản trị viên do Admin cấp.'
-            : 'Tài khoản người dùng độc lập do Admin cấp.',
-        preferences: {
-          ...DEFAULT_USER_PREFERENCES,
-          accentColor: accent,
-          playbackSettings: { ...DEFAULT_USER_PREFERENCES.playbackSettings },
-        },
-      };
-
-      const nextAccounts = [...accounts, newAccount];
-      setAccounts(nextAccounts);
-      saveAccounts(nextAccounts);
-
-      showToast({
-        type: 'success',
-        title: `Đã cấp tài khoản "@${username}"`,
-        message: `${displayName} (${input.role === 'admin' ? 'Admin' : 'Người dùng'}) đã sẵn sàng đăng nhập.`,
-      });
-
-      return { ok: true };
     },
-    [accounts, isAdmin, showToast]
+    [showToast]
   );
 
-  const adminDeleteUser = useCallback(
-    (userId: string) => {
-      if (!isAdmin) return;
-      if (userId === currentUserId) {
-        showToast({
-          type: 'warning',
-          title: 'Không thể tự xóa tài khoản đang đăng nhập',
-        });
-        return;
-      }
-      const target = accounts.find((a) => a.id === userId);
-      const next = accounts.filter((a) => a.id !== userId);
-      setAccounts(next);
-      saveAccounts(next);
+  const logout = useCallback(async () => {
+    try {
+      await apiRequest('/auth/logout', { method: 'POST', skipAuthExpiredEvent: true });
+    } catch {
+      // Clear local state regardless
+    } finally {
+      setCsrfToken(null);
+      setCurrentUser(null);
+      setAccounts([]);
       showToast({
         type: 'info',
-        title: `Đã xóa tài khoản "@${target?.username ?? ''}"`,
-        message: 'Tài khoản đã bị thu hồi quyền truy cập.',
+        title: 'Đã đăng xuất',
+        message: 'Phiên đăng nhập đã được hủy an toàn trên máy chủ.',
       });
-    },
-    [accounts, currentUserId, isAdmin, showToast]
-  );
+    }
+  }, [showToast]);
 
   const updateProfile = useCallback(
-    (input: UpdateProfileInput) => {
-      if (!currentUserId) return;
-      setAccounts((prev) => {
-        const next = prev.map((acc) =>
-          acc.id === currentUserId
-            ? {
-                ...acc,
-                displayName:
-                  input.displayName !== undefined
-                    ? input.displayName.trim() || acc.displayName
-                    : acc.displayName,
-                bio: input.bio !== undefined ? input.bio.trim() : acc.bio,
-                avatarColor: input.avatarColor ?? acc.avatarColor,
-                avatarUrl:
-                  input.avatarUrl === null
-                    ? undefined
-                    : input.avatarUrl !== undefined
-                      ? input.avatarUrl
-                      : acc.avatarUrl,
-              }
-            : acc
-        );
-        saveAccounts(next);
-        return next;
-      });
-      showToast({
-        type: 'success',
-        title: 'Đã lưu hồ sơ cá nhân',
-        message: 'Tùy chỉnh chỉ áp dụng riêng cho tài khoản của bạn.',
-      });
+    async (input: UpdateProfileInput) => {
+      try {
+        const updated = await apiRequest<ServerUserDto>('/users/me', {
+          method: 'PATCH',
+          body: {
+            ...(input.displayName !== undefined ? { displayName: input.displayName } : {}),
+            ...(input.bio !== undefined ? { bio: input.bio } : {}),
+            ...(input.avatarColor !== undefined ? { avatarColor: input.avatarColor } : {}),
+            ...(input.avatarUrl !== undefined ? { avatar: input.avatarUrl } : {}),
+          },
+        });
+        setCurrentUser(mapServerUser(updated));
+        showToast({
+          type: 'success',
+          title: 'Đã lưu hồ sơ cá nhân',
+          message: 'Thông tin đã được lưu vào PostgreSQL.',
+        });
+      } catch (err) {
+        showToast({
+          type: 'error',
+          title: 'Lỗi cập nhật hồ sơ',
+          message: err instanceof ApiError ? err.message : 'Vui lòng thử lại.',
+        });
+      }
     },
-    [currentUserId, showToast]
+    [showToast]
   );
 
   const updatePreferences = useCallback(
-    (partial: Partial<UserPreferences>) => {
-      if (!currentUserId) return;
-      setAccounts((prev) => {
-        const next = prev.map((acc) =>
-          acc.id === currentUserId
-            ? {
-                ...acc,
-                preferences: {
-                  ...acc.preferences,
-                  ...partial,
-                },
-              }
-            : acc
-        );
-        saveAccounts(next);
-        return next;
-      });
+    async (partial: Partial<UserPreferences>) => {
+      try {
+        const updated = await apiRequest<ServerUserDto>('/users/me', {
+          method: 'PATCH',
+          body: {
+            ...(partial.accentColor !== undefined ? { accentColor: partial.accentColor } : {}),
+            ...(partial.compactMode !== undefined ? { compactMode: partial.compactMode } : {}),
+            ...(partial.playbackSettings !== undefined
+              ? { playbackSettings: partial.playbackSettings }
+              : {}),
+          },
+        });
+        setCurrentUser(mapServerUser(updated));
+      } catch (err) {
+        showToast({
+          type: 'error',
+          title: 'Không thể lưu tùy chỉnh',
+          message: err instanceof ApiError ? err.message : 'Vui lòng thử lại.',
+        });
+      }
     },
-    [currentUserId]
+    [showToast]
   );
 
   const updateUserPlaybackSettings = useCallback(
-    (partial: Partial<PlaybackSettings>) => {
-      if (!currentUserId) return;
-      setAccounts((prev) => {
-        const next = prev.map((acc) =>
-          acc.id === currentUserId
-            ? {
-                ...acc,
-                preferences: {
-                  ...acc.preferences,
-                  playbackSettings: {
-                    ...acc.preferences.playbackSettings,
-                    ...partial,
-                  },
-                },
-              }
-            : acc
-        );
-        saveAccounts(next);
-        return next;
+    async (partial: Partial<PlaybackSettings>) => {
+      await updatePreferences({
+        playbackSettings: {
+          ...(currentUser?.preferences.playbackSettings ??
+            DEFAULT_USER_PREFERENCES.playbackSettings),
+          ...partial,
+        },
       });
     },
-    [currentUserId]
+    [currentUser?.preferences.playbackSettings, updatePreferences]
+  );
+
+  const adminCreateUser = useCallback(
+    async (input: AdminCreateUserInput): Promise<{ ok: boolean; error?: string }> => {
+      try {
+        const created = await apiRequest<ServerUserDto>('/users', {
+          method: 'POST',
+          body: {
+            username: input.username,
+            email: input.email,
+            password: input.password,
+            displayName: input.displayName,
+            role: input.role === 'admin' ? 'ADMIN' : 'MEMBER',
+            avatarColor: input.accentColor ?? '#1DB954',
+            accentColor: input.accentColor ?? '#1DB954',
+          },
+        });
+        const mapped = mapServerUser(created);
+        setAccounts((prev) => [mapped, ...prev]);
+        showToast({
+          type: 'success',
+          title: `Đã cấp tài khoản "@${mapped.username}"`,
+          message: 'Tài khoản đã được lưu vào PostgreSQL với mật khẩu Argon2id.',
+        });
+        return { ok: true };
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof ApiError ? err.message : 'Không thể cấp tài khoản.',
+        };
+      }
+    },
+    [showToast]
+  );
+
+  const adminUpdateUserRole = useCallback(
+    async (userId: string, role: UserRole) => {
+      try {
+        const updated = await apiRequest<ServerUserDto>(`/users/${userId}/role`, {
+          method: 'PATCH',
+          body: { role: role === 'admin' ? 'ADMIN' : 'MEMBER' },
+        });
+        const mapped = mapServerUser(updated);
+        setAccounts((prev) => prev.map((a) => (a.id === userId ? mapped : a)));
+        showToast({
+          type: 'success',
+          title: `Đã đổi vai trò @${mapped.username}`,
+          message: mapped.role === 'admin' ? 'Vai trò mới: Admin' : 'Vai trò mới: Member',
+        });
+      } catch (err) {
+        showToast({
+          type: 'error',
+          title: 'Không thể đổi vai trò',
+          message: err instanceof ApiError ? err.message : 'Vui lòng thử lại.',
+        });
+      }
+    },
+    [showToast]
+  );
+
+  const adminUpdateUserStatus = useCallback(
+    async (userId: string, status: UserStatus) => {
+      try {
+        const updated = await apiRequest<ServerUserDto>(`/users/${userId}/status`, {
+          method: 'PATCH',
+          body: { status },
+        });
+        const mapped = mapServerUser(updated);
+        setAccounts((prev) => prev.map((a) => (a.id === userId ? mapped : a)));
+        showToast({
+          type: 'info',
+          title:
+            status === 'DISABLED'
+              ? `Đã khóa tài khoản @${mapped.username}`
+              : `Đã mở khóa @${mapped.username}`,
+        });
+      } catch (err) {
+        showToast({
+          type: 'error',
+          title: 'Không thể cập nhật trạng thái',
+          message: err instanceof ApiError ? err.message : 'Vui lòng thử lại.',
+        });
+      }
+    },
+    [showToast]
+  );
+
+  const adminDeleteUser = useCallback(
+    async (userId: string) => {
+      try {
+        await apiRequest(`/users/${userId}`, { method: 'DELETE' });
+        setAccounts((prev) => prev.filter((a) => a.id !== userId));
+        showToast({
+          type: 'info',
+          title: 'Đã thu hồi tài khoản',
+        });
+      } catch (err) {
+        showToast({
+          type: 'error',
+          title: 'Không thể xóa tài khoản',
+          message: err instanceof ApiError ? err.message : 'Vui lòng thử lại.',
+        });
+      }
+    },
+    [showToast]
   );
 
   return (
     <AuthContext.Provider
       value={{
-        accounts: accounts.map(toPublicUser),
+        accounts,
         currentUser,
+        isAuthLoading,
         isAuthenticated: Boolean(currentUser),
         isAdmin,
         login,
         logout,
+        refreshUsers,
         updateProfile,
         updatePreferences,
         updateUserPlaybackSettings,
         adminCreateUser,
+        adminUpdateUserRole,
+        adminUpdateUserStatus,
         adminDeleteUser,
       }}
     >

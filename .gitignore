@@ -6,11 +6,17 @@ server/node_modules/
 # Build outputs
 client/dist/
 server/dist/
+server/.pgdata/
+server/.pgdata-test/
 
 # Environment variables
 .env
 .env.local
 .env.*.local
+server/.env
+server/.env.local
+client/.env
+client/.env.local
 
 # Database & Local Storage (protect personal music files)
 database/*.sqlite

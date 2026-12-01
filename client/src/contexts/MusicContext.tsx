@@ -1,69 +1,85 @@
 import React, { createContext, useCallback, useEffect, useMemo, useState } from 'react';
-import type { Album, PageId, PlaybackSettings, RepeatMode, Song } from '../types/music';
-import { INITIAL_ALBUMS, INITIAL_SONGS } from '../services/mockData';
+import type { Album, AudioFormat, PageId, PlaybackSettings, RepeatMode, Song } from '../types/music';
 import { DEFAULT_USER_PREFERENCES } from '../services/mockUsers';
-import { DEFAULT_SINGLE_COVER } from '../utils/artwork';
+import { createAlbumCoverSvg, DEFAULT_SINGLE_COVER } from '../utils/artwork';
+import { ApiError, apiRequest } from '../services/api';
 import { useToast } from './ToastContext';
 import { useAuth } from './AuthContext';
 
-const SYSTEM_SONGS_KEY = 'my_music_system_songs_v1';
-const WORKSPACES_KEY = 'my_music_user_workspaces_v1';
-
-interface UserWorkspace {
-  albums: Album[];
-  songAlbumOverrides: Record<string, string | null>;
-  songMetaOverrides: Record<string, { title: string; artist: string }>;
-  hiddenSongIds: Record<string, string>; // songId -> hiddenAt ISO
-  playHistory: Record<string, { lastPlayedAt: string; playCount: number }>;
-  likedSongIds: string[];
+interface ServerAlbumDto {
+  id: string;
+  name: string;
+  description: string;
+  coverPath: string | null;
+  accentColor: string;
+  ownerId: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
-function createDefaultWorkspace(): UserWorkspace {
+interface ServerSongDto {
+  id: string;
+  title: string;
+  artist: string;
+  albumId: string | null;
+  ownerId: string;
+  duration: number;
+  format: AudioFormat;
+  fileName: string;
+  fileSize: number;
+  coverPath: string | null;
+  playCount: number;
+  lastPlayedAt: string | null;
+  isDeleted: boolean;
+  deletedAt: string | null;
+  createdAt: string;
+}
+
+const ARTWORK_STYLES = ['prism', 'waves', 'vinyl', 'eclipse', 'aurora', 'grid'] as const;
+
+function buildAlbumFallbackCover(album: ServerAlbumDto, idx: number): string {
+  if (album.coverPath) return album.coverPath;
+  const accent = album.accentColor || '#1DB954';
+  return createAlbumCoverSvg({
+    title: album.name,
+    subtitle: 'MY MUSIC',
+    from: '#18181b',
+    via: accent,
+    to: '#09090b',
+    style: ARTWORK_STYLES[idx % ARTWORK_STYLES.length],
+  });
+}
+
+function mapServerAlbum(dto: ServerAlbumDto, idx: number): Album {
   return {
-    albums: INITIAL_ALBUMS,
-    songAlbumOverrides: {},
-    songMetaOverrides: {},
-    hiddenSongIds: {},
-    playHistory: {},
-    likedSongIds: [],
+    id: dto.id,
+    name: dto.name,
+    description: dto.description ?? '',
+    coverUrl: buildAlbumFallbackCover(dto, idx),
+    accentColor: dto.accentColor || '#1DB954',
+    createdAt: dto.createdAt,
+    updatedAt: dto.updatedAt,
   };
 }
 
-function loadSystemSongs(): Song[] {
-  try {
-    const raw = window.localStorage.getItem(SYSTEM_SONGS_KEY);
-    if (!raw) return INITIAL_SONGS;
-    const parsed = JSON.parse(raw) as Song[];
-    return Array.isArray(parsed) && parsed.length > 0 ? parsed : INITIAL_SONGS;
-  } catch {
-    return INITIAL_SONGS;
-  }
-}
-
-function saveSystemSongs(songs: Song[]) {
-  try {
-    window.localStorage.setItem(SYSTEM_SONGS_KEY, JSON.stringify(songs));
-  } catch {
-    // Ignore storage errors
-  }
-}
-
-function loadWorkspaces(): Record<string, UserWorkspace> {
-  try {
-    const raw = window.localStorage.getItem(WORKSPACES_KEY);
-    if (!raw) return {};
-    return JSON.parse(raw) as Record<string, UserWorkspace>;
-  } catch {
-    return {};
-  }
-}
-
-function saveWorkspaces(workspaces: Record<string, UserWorkspace>) {
-  try {
-    window.localStorage.setItem(WORKSPACES_KEY, JSON.stringify(workspaces));
-  } catch {
-    // Ignore storage errors
-  }
+function mapServerSong(dto: ServerSongDto, albumMap: Map<string, Album>): Song {
+  const album = dto.albumId ? albumMap.get(dto.albumId) : undefined;
+  return {
+    id: dto.id,
+    title: dto.title,
+    artist: dto.artist,
+    albumId: dto.albumId,
+    duration: dto.duration,
+    format: dto.format,
+    fileSize: dto.fileSize,
+    fileName: dto.fileName || `${dto.title}.${dto.format.toLowerCase()}`,
+    coverUrl: dto.coverPath || album?.coverUrl || DEFAULT_SINGLE_COVER,
+    addedAt: dto.createdAt,
+    lastPlayedAt: dto.lastPlayedAt ?? undefined,
+    playCount: dto.playCount,
+    isDeleted: dto.isDeleted,
+    deletedAt: dto.deletedAt,
+  };
 }
 
 export interface CreateAlbumInput {
@@ -88,30 +104,31 @@ export interface MusicContextValue {
   navigateTo: (page: PageId) => void;
   openAlbum: (albumId: string) => void;
 
-  // Library Data (Per-user isolated workspace over system audio files)
+  // Library Data (PostgreSQL via REST API)
+  isLibraryLoading: boolean;
   albums: Album[];
-  allSongs: Song[]; // All system files (Admin view & duplicate check)
-  songs: Song[]; // Visible songs for current user
-  deletedSongs: Song[]; // Soft-deleted / hidden songs (for Admin Trash)
+  allSongs: Song[];
+  songs: Song[];
+  deletedSongs: Song[];
   likedSongIds: string[];
   toggleLikeSong: (songId: string) => void;
   getAlbumById: (albumId: string | null) => Album | undefined;
   getSongsByAlbum: (albumId: string) => Song[];
-  createAlbum: (input: CreateAlbumInput) => Album;
-  updateAlbum: (albumId: string, input: Partial<CreateAlbumInput>) => void;
-  deleteAlbum: (albumId: string) => void;
-  updateSong: (songId: string, input: UpdateSongInput) => void;
-  moveSongToAlbum: (songId: string, albumId: string | null) => void;
-  deleteSong: (songId: string) => void; // Soft delete (hide for current user)
-  addMockSongsToSession: (newSongs: Song[]) => void;
+  createAlbum: (input: CreateAlbumInput) => Promise<Album | null>;
+  updateAlbum: (albumId: string, input: Partial<CreateAlbumInput>) => Promise<void>;
+  deleteAlbum: (albumId: string) => Promise<void>;
+  updateSong: (songId: string, input: UpdateSongInput) => Promise<void>;
+  moveSongToAlbum: (songId: string, albumId: string | null) => Promise<void>;
+  deleteSong: (songId: string) => Promise<void>;
+  addMockSongsToSession: (newSongs: Song[]) => Promise<void>;
 
   // Admin Controls
-  restoreSong: (songId: string) => void;
-  restoreAllDeletedSongs: () => void;
-  permanentlyDeleteSong: (songId: string) => void;
-  emptyTrash: () => void;
+  restoreSong: (songId: string) => Promise<void>;
+  restoreAllDeletedSongs: () => Promise<void>;
+  permanentlyDeleteSong: (songId: string) => Promise<void>;
+  emptyTrash: () => Promise<void>;
 
-  // Player State (Simulated)
+  // Player State (Simulated in Phase 2; real streaming in Phase 4)
   currentSong: Song | null;
   isPlaying: boolean;
   currentTime: number;
@@ -146,7 +163,7 @@ export const MusicContext = createContext<MusicContextValue | null>(null);
 
 export function MusicProvider({ children }: { children: React.ReactNode }) {
   const { showToast } = useToast();
-  const { currentUser, updateUserPlaybackSettings } = useAuth();
+  const { currentUser, isAuthenticated, isAdmin, updateUserPlaybackSettings } = useAuth();
   const userId = currentUser?.id ?? 'anonymous';
 
   // Navigation
@@ -154,89 +171,13 @@ export function MusicProvider({ children }: { children: React.ReactNode }) {
   const [selectedAlbumId, setSelectedAlbumId] = useState<string | null>(null);
   const [globalSearchQuery, setGlobalSearchQuery] = useState('');
 
-  // Shared system audio files + per-user workspaces
-  const [systemSongs, setSystemSongs] = useState<Song[]>(loadSystemSongs);
-  const [workspaces, setWorkspaces] = useState<Record<string, UserWorkspace>>(loadWorkspaces);
+  // Library Data from PostgreSQL API
+  const [isLibraryLoading, setIsLibraryLoading] = useState(false);
+  const [albums, setAlbums] = useState<Album[]>([]);
+  const [allSongs, setAllSongs] = useState<Song[]>([]);
+  const [likedSongIds, setLikedSongIds] = useState<string[]>([]);
 
-  const currentWorkspace: UserWorkspace = useMemo(
-    () => workspaces[userId] ?? createDefaultWorkspace(),
-    [workspaces, userId]
-  );
-
-  const updateCurrentWorkspace = useCallback(
-    (updater: (ws: UserWorkspace) => UserWorkspace) => {
-      setWorkspaces((prev) => {
-        const existing = prev[userId] ?? createDefaultWorkspace();
-        const next = { ...prev, [userId]: updater(existing) };
-        saveWorkspaces(next);
-        return next;
-      });
-    },
-    [userId]
-  );
-
-  const albums = currentWorkspace.albums;
-
-  // Resolve songs personalized for the current user
-  const personalizedSongs = useMemo<Song[]>(() => {
-    const albumMap = new Map(albums.map((a) => [a.id, a]));
-    return systemSongs.map((song) => {
-      const hasAlbumOverride = Object.prototype.hasOwnProperty.call(
-        currentWorkspace.songAlbumOverrides,
-        song.id
-      );
-      const effectiveAlbumId = hasAlbumOverride
-        ? currentWorkspace.songAlbumOverrides[song.id]
-        : song.albumId;
-      const effectiveAlbum = effectiveAlbumId ? albumMap.get(effectiveAlbumId) : undefined;
-      const metaOverride = currentWorkspace.songMetaOverrides[song.id];
-      const historyOverride = currentWorkspace.playHistory[song.id];
-      const hiddenAt = currentWorkspace.hiddenSongIds[song.id];
-
-      return {
-        ...song,
-        title: metaOverride?.title ?? song.title,
-        artist: metaOverride?.artist ?? song.artist,
-        albumId: effectiveAlbum ? effectiveAlbum.id : null,
-        coverUrl: effectiveAlbum ? effectiveAlbum.coverUrl : hasAlbumOverride ? DEFAULT_SINGLE_COVER : song.coverUrl,
-        lastPlayedAt: historyOverride?.lastPlayedAt ?? song.lastPlayedAt,
-        playCount: historyOverride?.playCount ?? song.playCount,
-        isDeleted: Boolean(song.isDeleted || hiddenAt),
-        deletedAt: hiddenAt ?? song.deletedAt ?? null,
-      };
-    });
-  }, [albums, currentWorkspace, systemSongs]);
-
-  // Visible songs for current user
-  const songs = useMemo(
-    () => personalizedSongs.filter((s) => !s.isDeleted),
-    [personalizedSongs]
-  );
-
-  // Admin view: all system songs + aggregate hidden status across any user workspace
-  const allSongs = useMemo(() => {
-    return systemSongs.map((song) => {
-      let latestHiddenAt = song.deletedAt ?? null;
-      let isHiddenAnywhere = Boolean(song.isDeleted);
-
-      Object.values(workspaces).forEach((ws) => {
-        const hiddenAt = ws.hiddenSongIds[song.id];
-        if (hiddenAt) {
-          isHiddenAnywhere = true;
-          if (!latestHiddenAt || hiddenAt > latestHiddenAt) {
-            latestHiddenAt = hiddenAt;
-          }
-        }
-      });
-
-      return {
-        ...song,
-        isDeleted: isHiddenAnywhere,
-        deletedAt: latestHiddenAt,
-      };
-    });
-  }, [systemSongs, workspaces]);
-
+  const songs = useMemo(() => allSongs.filter((s) => !s.isDeleted), [allSongs]);
   const deletedSongs = useMemo(
     () =>
       allSongs
@@ -257,7 +198,46 @@ export function MusicProvider({ children }: { children: React.ReactNode }) {
   const [isQueueOpen, setIsQueueOpen] = useState(false);
   const [isMobilePlayerOpen, setIsMobilePlayerOpen] = useState(false);
 
-  // Reset active session state when switching user accounts
+  const loadLibrary = useCallback(async () => {
+    if (!isAuthenticated) {
+      setAlbums([]);
+      setAllSongs([]);
+      setQueueIds([]);
+      setCurrentSongId(null);
+      return;
+    }
+
+    setIsLibraryLoading(true);
+    try {
+      const [albumDtos, songDtos] = await Promise.all([
+        apiRequest<ServerAlbumDto[]>('/albums?limit=100'),
+        apiRequest<ServerSongDto[]>(
+          isAdmin ? '/songs?limit=100&includeDeleted=true' : '/songs?limit=100'
+        ),
+      ]);
+
+      const mappedAlbums = albumDtos.map(mapServerAlbum);
+      const albumMap = new Map(mappedAlbums.map((a) => [a.id, a]));
+      const mappedSongs = songDtos.map((dto) => mapServerSong(dto, albumMap));
+
+      setAlbums(mappedAlbums);
+      setAllSongs(mappedSongs);
+
+      const visibleIds = mappedSongs.filter((s) => !s.isDeleted).map((s) => s.id);
+      setQueueIds(visibleIds);
+      setCurrentSongId((prev) => (prev && visibleIds.includes(prev) ? prev : visibleIds[0] ?? null));
+    } catch (err) {
+      showToast({
+        type: 'error',
+        title: 'Không thể tải thư viện nhạc',
+        message: err instanceof ApiError ? err.message : 'Vui lòng kiểm tra kết nối máy chủ.',
+      });
+    } finally {
+      setIsLibraryLoading(false);
+    }
+  }, [isAdmin, isAuthenticated, showToast]);
+
+  // Reload library whenever authenticated user changes
   useEffect(() => {
     setIsPlaying(false);
     setActivePage('home');
@@ -265,19 +245,17 @@ export function MusicProvider({ children }: { children: React.ReactNode }) {
     setGlobalSearchQuery('');
     setIsQueueOpen(false);
     setIsMobilePlayerOpen(false);
-    const visibleIds = songs.map((s) => s.id);
-    setQueueIds(visibleIds);
-    setCurrentSongId(visibleIds[0] ?? null);
     setCurrentTime(0);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [userId]);
+    setLikedSongIds([]);
+    void loadLibrary();
+  }, [userId, isAuthenticated, loadLibrary]);
 
   const playbackSettings: PlaybackSettings =
     currentUser?.preferences.playbackSettings ?? DEFAULT_USER_PREFERENCES.playbackSettings;
 
   const updatePlaybackSettings = useCallback(
     (partial: Partial<PlaybackSettings>) => {
-      updateUserPlaybackSettings(partial);
+      void updateUserPlaybackSettings(partial);
     },
     [updateUserPlaybackSettings]
   );
@@ -307,293 +285,295 @@ export function MusicProvider({ children }: { children: React.ReactNode }) {
     [songs]
   );
 
-  const toggleLikeSong = useCallback(
-    (songId: string) => {
-      updateCurrentWorkspace((ws) => {
-        const exists = ws.likedSongIds.includes(songId);
-        return {
-          ...ws,
-          likedSongIds: exists
-            ? ws.likedSongIds.filter((id) => id !== songId)
-            : [...ws.likedSongIds, songId],
-        };
-      });
-    },
-    [updateCurrentWorkspace]
-  );
+  const toggleLikeSong = useCallback((songId: string) => {
+    setLikedSongIds((prev) =>
+      prev.includes(songId) ? prev.filter((id) => id !== songId) : [...prev, songId]
+    );
+  }, []);
 
   const createAlbum = useCallback(
-    (input: CreateAlbumInput): Album => {
-      const now = new Date().toISOString();
-      const newAlbum: Album = {
-        id: `alb-${Date.now()}`,
-        name: input.name.trim(),
-        description: input.description.trim(),
-        coverUrl: input.coverUrl,
-        accentColor: input.accentColor ?? currentUser?.preferences.accentColor ?? '#1DB954',
-        createdAt: now,
-        updatedAt: now,
-      };
-      updateCurrentWorkspace((ws) => ({
-        ...ws,
-        albums: [newAlbum, ...ws.albums],
-      }));
-      showToast({
-        type: 'success',
-        title: `Đã tạo album "${newAlbum.name}"`,
-        message: 'Album được lưu riêng trong không gian tài khoản của bạn.',
-      });
-      return newAlbum;
+    async (input: CreateAlbumInput): Promise<Album | null> => {
+      try {
+        const created = await apiRequest<ServerAlbumDto>('/albums', {
+          method: 'POST',
+          body: {
+            name: input.name.trim(),
+            description: input.description.trim(),
+            coverPath: input.coverUrl,
+            accentColor: input.accentColor ?? currentUser?.preferences.accentColor ?? '#1DB954',
+          },
+        });
+        const mapped = mapServerAlbum(created, albums.length);
+        setAlbums((prev) => [mapped, ...prev]);
+        showToast({
+          type: 'success',
+          title: `Đã tạo album "${mapped.name}"`,
+          message: 'Đã lưu vào cơ sở dữ liệu PostgreSQL.',
+        });
+        return mapped;
+      } catch (err) {
+        showToast({
+          type: 'error',
+          title: 'Không thể tạo album',
+          message: err instanceof ApiError ? err.message : 'Vui lòng thử lại.',
+        });
+        return null;
+      }
     },
-    [currentUser?.preferences.accentColor, showToast, updateCurrentWorkspace]
+    [albums.length, currentUser?.preferences.accentColor, showToast]
   );
 
   const updateAlbum = useCallback(
-    (albumId: string, input: Partial<CreateAlbumInput>) => {
-      const now = new Date().toISOString();
-      updateCurrentWorkspace((ws) => ({
-        ...ws,
-        albums: ws.albums.map((alb) =>
-          alb.id === albumId
-            ? {
-                ...alb,
-                name: input.name !== undefined ? input.name.trim() : alb.name,
-                description:
-                  input.description !== undefined ? input.description.trim() : alb.description,
-                coverUrl: input.coverUrl !== undefined ? input.coverUrl : alb.coverUrl,
-                accentColor: input.accentColor ?? alb.accentColor,
-                updatedAt: now,
-              }
-            : alb
-        ),
-      }));
-      showToast({
-        type: 'success',
-        title: 'Đã cập nhật thông tin album',
-        message: 'Thay đổi áp dụng riêng cho tài khoản hiện tại.',
-      });
+    async (albumId: string, input: Partial<CreateAlbumInput>) => {
+      try {
+        const updated = await apiRequest<ServerAlbumDto>(`/albums/${albumId}`, {
+          method: 'PATCH',
+          body: {
+            ...(input.name !== undefined ? { name: input.name.trim() } : {}),
+            ...(input.description !== undefined ? { description: input.description.trim() } : {}),
+            ...(input.coverUrl !== undefined ? { coverPath: input.coverUrl } : {}),
+            ...(input.accentColor !== undefined ? { accentColor: input.accentColor } : {}),
+          },
+        });
+        const mapped = mapServerAlbum(updated, 0);
+        setAlbums((prev) => prev.map((a) => (a.id === albumId ? mapped : a)));
+        if (input.coverUrl) {
+          setAllSongs((prev) =>
+            prev.map((s) => (s.albumId === albumId ? { ...s, coverUrl: mapped.coverUrl } : s))
+          );
+        }
+        showToast({
+          type: 'success',
+          title: 'Đã cập nhật album',
+          message: 'Thay đổi đã được lưu vào PostgreSQL.',
+        });
+      } catch (err) {
+        showToast({
+          type: 'error',
+          title: 'Không thể cập nhật album',
+          message: err instanceof ApiError ? err.message : 'Vui lòng thử lại.',
+        });
+      }
     },
-    [showToast, updateCurrentWorkspace]
+    [showToast]
   );
 
-  // Business Rule #8: Xóa album không được xóa file nhạc -> chuyển albumId về null (riêng cho user này)
   const deleteAlbum = useCallback(
-    (albumId: string) => {
-      const target = albums.find((a) => a.id === albumId);
-      updateCurrentWorkspace((ws) => {
-        const nextOverrides = { ...ws.songAlbumOverrides };
-        songs.forEach((s) => {
-          if (s.albumId === albumId) {
-            nextOverrides[s.id] = null;
-          }
+    async (albumId: string) => {
+      try {
+        const target = albums.find((a) => a.id === albumId);
+        await apiRequest(`/albums/${albumId}`, { method: 'DELETE' });
+        setAlbums((prev) => prev.filter((a) => a.id !== albumId));
+        setAllSongs((prev) =>
+          prev.map((s) =>
+            s.albumId === albumId ? { ...s, albumId: null, coverUrl: DEFAULT_SINGLE_COVER } : s
+          )
+        );
+        if (selectedAlbumId === albumId) {
+          setSelectedAlbumId(null);
+          setActivePage('albums');
+        }
+        showToast({
+          type: 'info',
+          title: `Đã xóa album "${target?.name ?? ''}"`,
+          message: 'Các bài hát vẫn được giữ nguyên (chuyển sang Chưa có album).',
         });
-        return {
-          ...ws,
-          albums: ws.albums.filter((a) => a.id !== albumId),
-          songAlbumOverrides: nextOverrides,
-        };
-      });
-      if (selectedAlbumId === albumId) {
-        setSelectedAlbumId(null);
-        setActivePage('albums');
+      } catch (err) {
+        showToast({
+          type: 'error',
+          title: 'Không thể xóa album',
+          message: err instanceof ApiError ? err.message : 'Vui lòng thử lại.',
+        });
       }
-      showToast({
-        type: 'info',
-        title: `Đã xóa album "${target?.name ?? ''}"`,
-        message: 'Các bài hát vẫn được giữ nguyên (chuyển sang Chưa có album).',
-      });
     },
-    [albums, selectedAlbumId, showToast, songs, updateCurrentWorkspace]
+    [albums, selectedAlbumId, showToast]
   );
 
   const updateSong = useCallback(
-    (songId: string, input: UpdateSongInput) => {
-      updateCurrentWorkspace((ws) => ({
-        ...ws,
-        songMetaOverrides: {
-          ...ws.songMetaOverrides,
-          [songId]: { title: input.title.trim(), artist: input.artist.trim() },
-        },
-        songAlbumOverrides: {
-          ...ws.songAlbumOverrides,
-          [songId]: input.albumId,
-        },
-      }));
-      showToast({
-        type: 'success',
-        title: 'Đã cập nhật bài hát',
-        message: `"${input.title.trim()}" đã được lưu cho tài khoản của bạn.`,
-      });
+    async (songId: string, input: UpdateSongInput) => {
+      try {
+        const updated = await apiRequest<ServerSongDto>(`/songs/${songId}`, {
+          method: 'PATCH',
+          body: {
+            title: input.title.trim(),
+            artist: input.artist.trim(),
+            albumId: input.albumId,
+          },
+        });
+        const albumMap = new Map(albums.map((a) => [a.id, a]));
+        const mapped = mapServerSong(updated, albumMap);
+        setAllSongs((prev) => prev.map((s) => (s.id === songId ? mapped : s)));
+        showToast({
+          type: 'success',
+          title: 'Đã cập nhật bài hát',
+          message: `"${mapped.title}" đã được lưu vào PostgreSQL.`,
+        });
+      } catch (err) {
+        showToast({
+          type: 'error',
+          title: 'Không thể cập nhật bài hát',
+          message: err instanceof ApiError ? err.message : 'Vui lòng thử lại.',
+        });
+      }
     },
-    [showToast, updateCurrentWorkspace]
+    [albums, showToast]
   );
 
   const moveSongToAlbum = useCallback(
-    (songId: string, albumId: string | null) => {
-      const targetAlbum = albums.find((a) => a.id === albumId);
-      updateCurrentWorkspace((ws) => ({
-        ...ws,
-        songAlbumOverrides: {
-          ...ws.songAlbumOverrides,
-          [songId]: albumId,
-        },
-      }));
-      showToast({
-        type: 'success',
-        title: targetAlbum
-          ? `Đã chuyển vào album "${targetAlbum.name}"`
-          : 'Đã gỡ bài hát khỏi album',
-        message: 'File nhạc gốc không bị thay đổi.',
-      });
+    async (songId: string, albumId: string | null) => {
+      try {
+        const updated = await apiRequest<ServerSongDto>(`/songs/${songId}`, {
+          method: 'PATCH',
+          body: { albumId },
+        });
+        const albumMap = new Map(albums.map((a) => [a.id, a]));
+        const mapped = mapServerSong(updated, albumMap);
+        setAllSongs((prev) => prev.map((s) => (s.id === songId ? mapped : s)));
+        const targetAlbum = albumId ? albumMap.get(albumId) : undefined;
+        showToast({
+          type: 'success',
+          title: targetAlbum
+            ? `Đã chuyển vào album "${targetAlbum.name}"`
+            : 'Đã gỡ bài hát khỏi album',
+        });
+      } catch (err) {
+        showToast({
+          type: 'error',
+          title: 'Không thể chuyển album',
+          message: err instanceof ApiError ? err.message : 'Vui lòng thử lại.',
+        });
+      }
     },
-    [albums, showToast, updateCurrentWorkspace]
+    [albums, showToast]
   );
 
-  // User Delete = Soft Delete (Hide from current user's library only; Admin sees it in Trash)
   const deleteSong = useCallback(
-    (songId: string) => {
-      const target = songs.find((s) => s.id === songId);
-      const now = new Date().toISOString();
-      updateCurrentWorkspace((ws) => ({
-        ...ws,
-        hiddenSongIds: {
-          ...ws.hiddenSongIds,
-          [songId]: now,
-        },
-      }));
-      setQueueIds((prev) => prev.filter((id) => id !== songId));
-      if (currentSongId === songId) {
-        setIsPlaying(false);
-        setCurrentTime(0);
-        setCurrentSongId(null);
-      }
-      showToast({
-        type: 'info',
-        title: `Đã ẩn bài hát "${target?.title ?? 'bài hát'}"`,
-        message: 'Bài hát đã bị ẩn khỏi tài khoản của bạn. Chỉ Admin mới có thể xóa vĩnh viễn.',
-      });
-    },
-    [currentSongId, showToast, songs, updateCurrentWorkspace]
-  );
-
-  // Admin: Restore hidden song across system & all user workspaces
-  const restoreSong = useCallback(
-    (songId: string) => {
-      const target = systemSongs.find((s) => s.id === songId);
-      setSystemSongs((prev) => {
-        const next = prev.map((s) =>
-          s.id === songId ? { ...s, isDeleted: false, deletedAt: null } : s
+    async (songId: string) => {
+      try {
+        const target = allSongs.find((s) => s.id === songId);
+        await apiRequest(`/songs/${songId}`, { method: 'DELETE' });
+        const now = new Date().toISOString();
+        setAllSongs((prev) =>
+          prev.map((s) => (s.id === songId ? { ...s, isDeleted: true, deletedAt: now } : s))
         );
-        saveSystemSongs(next);
-        return next;
-      });
-      setWorkspaces((prev) => {
-        const next: Record<string, UserWorkspace> = {};
-        Object.entries(prev).forEach(([uid, ws]) => {
-          const rest = { ...ws.hiddenSongIds };
-          delete rest[songId];
-          next[uid] = { ...ws, hiddenSongIds: rest };
+        setQueueIds((prev) => prev.filter((id) => id !== songId));
+        if (currentSongId === songId) {
+          setIsPlaying(false);
+          setCurrentTime(0);
+          setCurrentSongId(null);
+        }
+        showToast({
+          type: 'info',
+          title: `Đã ẩn bài hát "${target?.title ?? 'bài hát'}"`,
+          message: 'Bài hát đã chuyển vào Thùng rác Admin.',
         });
-        saveWorkspaces(next);
-        return next;
-      });
-      showToast({
-        type: 'success',
-        title: `Đã khôi phục "${target?.title ?? 'bài hát'}"`,
-        message: 'Bài hát đã hiển thị trở lại trong thư viện người dùng.',
-      });
-    },
-    [showToast, systemSongs]
-  );
-
-  const restoreAllDeletedSongs = useCallback(() => {
-    const count = deletedSongs.length;
-    if (count === 0) return;
-    setSystemSongs((prev) => {
-      const next = prev.map((s) => ({ ...s, isDeleted: false, deletedAt: null }));
-      saveSystemSongs(next);
-      return next;
-    });
-    setWorkspaces((prev) => {
-      const next: Record<string, UserWorkspace> = {};
-      Object.entries(prev).forEach(([uid, ws]) => {
-        next[uid] = { ...ws, hiddenSongIds: {} };
-      });
-      saveWorkspaces(next);
-      return next;
-    });
-    showToast({
-      type: 'success',
-      title: `Đã khôi phục ${count} bài hát`,
-      message: 'Tất cả bài hát đã ẩn đều hiển thị trở lại.',
-    });
-  }, [deletedSongs.length, showToast]);
-
-  // Admin-only: Permanent Delete from system
-  const permanentlyDeleteSong = useCallback(
-    (songId: string) => {
-      const target = systemSongs.find((s) => s.id === songId);
-      setSystemSongs((prev) => {
-        const next = prev.filter((s) => s.id !== songId);
-        saveSystemSongs(next);
-        return next;
-      });
-      setWorkspaces((prev) => {
-        const next: Record<string, UserWorkspace> = {};
-        Object.entries(prev).forEach(([uid, ws]) => {
-          const restHidden = { ...ws.hiddenSongIds };
-          delete restHidden[songId];
-          next[uid] = { ...ws, hiddenSongIds: restHidden };
+      } catch (err) {
+        showToast({
+          type: 'error',
+          title: 'Không thể ẩn bài hát',
+          message: err instanceof ApiError ? err.message : 'Vui lòng thử lại.',
         });
-        saveWorkspaces(next);
-        return next;
-      });
-      setQueueIds((prev) => prev.filter((id) => id !== songId));
-      if (currentSongId === songId) {
-        setIsPlaying(false);
-        setCurrentTime(0);
-        setCurrentSongId(null);
       }
-      showToast({
-        type: 'warning',
-        title: `Đã xóa vĩnh viễn "${target?.title ?? 'bài hát'}"`,
-        message: 'File nhạc đã bị xóa hoàn toàn khỏi hệ thống (mô phỏng Phase 1).',
-      });
     },
-    [currentSongId, showToast, systemSongs]
+    [allSongs, currentSongId, showToast]
   );
 
-  const emptyTrash = useCallback(() => {
-    const trashIds = new Set(deletedSongs.map((s) => s.id));
-    if (trashIds.size === 0) return;
-    setSystemSongs((prev) => {
-      const next = prev.filter((s) => !trashIds.has(s.id));
-      saveSystemSongs(next);
-      return next;
-    });
-    setWorkspaces((prev) => {
-      const next: Record<string, UserWorkspace> = {};
-      Object.entries(prev).forEach(([uid, ws]) => {
-        next[uid] = { ...ws, hiddenSongIds: {} };
-      });
-      saveWorkspaces(next);
-      return next;
-    });
-    showToast({
-      type: 'warning',
-      title: `Đã xóa vĩnh viễn ${trashIds.size} file trong thùng rác`,
-      message: 'Thao tác này không thể hoàn tác (mô phỏng Phase 1).',
-    });
-  }, [deletedSongs, showToast]);
+  const restoreSong = useCallback(
+    async (songId: string) => {
+      try {
+        const restored = await apiRequest<ServerSongDto>(`/songs/${songId}/restore`, {
+          method: 'POST',
+        });
+        const albumMap = new Map(albums.map((a) => [a.id, a]));
+        const mapped = mapServerSong(restored, albumMap);
+        setAllSongs((prev) => prev.map((s) => (s.id === songId ? mapped : s)));
+        showToast({
+          type: 'success',
+          title: `Đã khôi phục "${mapped.title}"`,
+        });
+      } catch (err) {
+        showToast({
+          type: 'error',
+          title: 'Không thể khôi phục bài hát',
+          message: err instanceof ApiError ? err.message : 'Vui lòng thử lại.',
+        });
+      }
+    },
+    [albums, showToast]
+  );
 
-  const addMockSongsToSession = useCallback((newSongs: Song[]) => {
-    setSystemSongs((prev) => {
-      const next = [...newSongs, ...prev];
-      saveSystemSongs(next);
-      return next;
-    });
-    setQueueIds((prev) => [...newSongs.map((s) => s.id), ...prev]);
-  }, []);
+  const restoreAllDeletedSongs = useCallback(async () => {
+    for (const s of deletedSongs) {
+      await restoreSong(s.id);
+    }
+  }, [deletedSongs, restoreSong]);
+
+  const permanentlyDeleteSong = useCallback(
+    async (songId: string) => {
+      try {
+        const target = allSongs.find((s) => s.id === songId);
+        await apiRequest(`/songs/${songId}?permanent=true`, { method: 'DELETE' });
+        setAllSongs((prev) => prev.filter((s) => s.id !== songId));
+        setQueueIds((prev) => prev.filter((id) => id !== songId));
+        if (currentSongId === songId) {
+          setIsPlaying(false);
+          setCurrentTime(0);
+          setCurrentSongId(null);
+        }
+        showToast({
+          type: 'warning',
+          title: `Đã xóa vĩnh viễn "${target?.title ?? 'bài hát'}"`,
+          message: 'Bản ghi đã bị xóa khỏi PostgreSQL.',
+        });
+      } catch (err) {
+        showToast({
+          type: 'error',
+          title: 'Không thể xóa vĩnh viễn',
+          message: err instanceof ApiError ? err.message : 'Vui lòng thử lại.',
+        });
+      }
+    },
+    [allSongs, currentSongId, showToast]
+  );
+
+  const emptyTrash = useCallback(async () => {
+    for (const s of deletedSongs) {
+      await permanentlyDeleteSong(s.id);
+    }
+  }, [deletedSongs, permanentlyDeleteSong]);
+
+  // Phase 2: Save song metadata via POST /api/songs (physical file upload is Phase 3)
+  const addMockSongsToSession = useCallback(
+    async (newSongs: Song[]) => {
+      const albumMap = new Map(albums.map((a) => [a.id, a]));
+      const createdList: Song[] = [];
+      for (const s of newSongs) {
+        try {
+          const created = await apiRequest<ServerSongDto>('/songs', {
+            method: 'POST',
+            body: {
+              title: s.title,
+              artist: s.artist,
+              albumId: s.albumId,
+              duration: s.duration,
+              format: s.format,
+              fileName: s.fileName,
+              fileSize: s.fileSize,
+              coverPath: s.coverUrl,
+            },
+          });
+          createdList.push(mapServerSong(created, albumMap));
+        } catch {
+          // Skip individual failures
+        }
+      }
+      if (createdList.length > 0) {
+        setAllSongs((prev) => [...createdList, ...prev]);
+        setQueueIds((prev) => [...createdList.map((s) => s.id), ...prev]);
+      }
+    },
+    [albums]
+  );
 
   const currentSong = useMemo(
     () => songs.find((s) => s.id === currentSongId) ?? null,
@@ -604,26 +584,6 @@ export function MusicProvider({ children }: { children: React.ReactNode }) {
     const map = new Map(songs.map((s) => [s.id, s]));
     return queueIds.map((id) => map.get(id)).filter((s): s is Song => Boolean(s));
   }, [songs, queueIds]);
-
-  const markSongPlayed = useCallback(
-    (songId: string) => {
-      const now = new Date().toISOString();
-      updateCurrentWorkspace((ws) => {
-        const existing = ws.playHistory[songId];
-        return {
-          ...ws,
-          playHistory: {
-            ...ws.playHistory,
-            [songId]: {
-              lastPlayedAt: now,
-              playCount: (existing?.playCount ?? 0) + 1,
-            },
-          },
-        };
-      });
-    },
-    [updateCurrentWorkspace]
-  );
 
   const playSong = useCallback(
     (songId: string, customQueueIds?: string[]) => {
@@ -639,9 +599,8 @@ export function MusicProvider({ children }: { children: React.ReactNode }) {
       setCurrentSongId(songId);
       setCurrentTime(0);
       setIsPlaying(true);
-      markSongPlayed(songId);
     },
-    [currentSongId, markSongPlayed, queueIds]
+    [currentSongId, queueIds]
   );
 
   const playAlbum = useCallback(
@@ -662,9 +621,8 @@ export function MusicProvider({ children }: { children: React.ReactNode }) {
       setCurrentSongId(ordered[0]);
       setCurrentTime(0);
       setIsPlaying(true);
-      markSongPlayed(ordered[0]);
     },
-    [markSongPlayed, showToast, songs]
+    [showToast, songs]
   );
 
   const togglePlay = useCallback(() => {
@@ -687,7 +645,6 @@ export function MusicProvider({ children }: { children: React.ReactNode }) {
       setCurrentSongId(next.id);
       setCurrentTime(0);
       setIsPlaying(true);
-      markSongPlayed(next.id);
       return;
     }
 
@@ -697,7 +654,6 @@ export function MusicProvider({ children }: { children: React.ReactNode }) {
         setCurrentSongId(first.id);
         setCurrentTime(0);
         setIsPlaying(true);
-        markSongPlayed(first.id);
       } else {
         setIsPlaying(false);
         setCurrentTime(0);
@@ -709,8 +665,7 @@ export function MusicProvider({ children }: { children: React.ReactNode }) {
     setCurrentSongId(next.id);
     setCurrentTime(0);
     setIsPlaying(true);
-    markSongPlayed(next.id);
-  }, [currentSongId, isShuffle, markSongPlayed, playbackSettings.autoPlay, queue, repeatMode]);
+  }, [currentSongId, isShuffle, playbackSettings.autoPlay, queue, repeatMode]);
 
   const prevTrack = useCallback(() => {
     if (queue.length === 0) return;
@@ -724,8 +679,7 @@ export function MusicProvider({ children }: { children: React.ReactNode }) {
     setCurrentSongId(prevSong.id);
     setCurrentTime(0);
     setIsPlaying(true);
-    markSongPlayed(prevSong.id);
-  }, [currentSongId, currentTime, markSongPlayed, queue]);
+  }, [currentSongId, currentTime, queue]);
 
   const seekTo = useCallback(
     (seconds: number) => {
@@ -742,14 +696,8 @@ export function MusicProvider({ children }: { children: React.ReactNode }) {
     if (clamped > 0) setIsMuted(false);
   }, []);
 
-  const toggleMute = useCallback(() => {
-    setIsMuted((prev) => !prev);
-  }, []);
-
-  const toggleShuffle = useCallback(() => {
-    setIsShuffle((prev) => !prev);
-  }, []);
-
+  const toggleMute = useCallback(() => setIsMuted((prev) => !prev), []);
+  const toggleShuffle = useCallback(() => setIsShuffle((prev) => !prev), []);
   const cycleRepeat = useCallback(() => {
     setRepeatMode((prev) => (prev === 'off' ? 'all' : prev === 'all' ? 'one' : 'off'));
   }, []);
@@ -771,24 +719,19 @@ export function MusicProvider({ children }: { children: React.ReactNode }) {
     setQueueIds((prev) => prev.filter((id) => id !== songId));
   }, []);
 
-  // Simulated playback timer (Phase 1 mock player)
+  // Simulated playback timer (real HTML5 Audio streaming in Phase 4)
   useEffect(() => {
     if (!isPlaying || !currentSong) return;
     const timer = window.setInterval(() => {
       setCurrentTime((prev) => {
         if (prev + 1 >= currentSong.duration) {
-          if (repeatMode === 'one') {
-            return 0;
-          }
-          window.setTimeout(() => {
-            nextTrack();
-          }, 0);
+          if (repeatMode === 'one') return 0;
+          window.setTimeout(() => nextTrack(), 0);
           return currentSong.duration;
         }
         return prev + 1;
       });
     }, 1000);
-
     return () => window.clearInterval(timer);
   }, [currentSong, isPlaying, nextTrack, repeatMode]);
 
@@ -799,11 +742,12 @@ export function MusicProvider({ children }: { children: React.ReactNode }) {
     setGlobalSearchQuery,
     navigateTo,
     openAlbum,
+    isLibraryLoading,
     albums,
     allSongs,
     songs,
     deletedSongs,
-    likedSongIds: currentWorkspace.likedSongIds,
+    likedSongIds,
     toggleLikeSong,
     getAlbumById,
     getSongsByAlbum,

@@ -189,7 +189,16 @@ function AppShell() {
 }
 
 function AuthGate() {
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, isAuthLoading } = useAuth();
+
+  if (isAuthLoading) {
+    return (
+      <div className="flex h-full w-full flex-col items-center justify-center gap-3 bg-[#121212] text-white">
+        <div className="h-9 w-9 animate-spin rounded-full border-2 border-white/20 border-t-[#1DB954]" />
+        <p className="text-xs font-medium text-[#B3B3B3]">Đang xác thực phiên đăng nhập...</p>
+      </div>
+    );
+  }
 
   if (!isAuthenticated) {
     return (

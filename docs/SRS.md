@@ -15,16 +15,16 @@
 
 ## 2. Công nghệ & Kiến trúc hệ thống
 
-### Đã triển khai (Phase 1 — UI Foundation)
-- **Frontend:** React, Vite, TypeScript (strict), Tailwind CSS v4, Lucide Icons (chạy với Mock Data & `localStorage`).
+### Đã triển khai (Phase 1 & Phase 2)
+- **Frontend (Phase 1 + Phase 2 Integration):** React, Vite, TypeScript (strict), Tailwind CSS v4, Lucide Icons — đã kết nối trực tiếp Backend API qua Vite proxy (`/api`), sử dụng HttpOnly Cookie Session + CSRF (không dùng `localStorage` lưu token).
+- **Backend (Phase 2):** Node.js, Express 5, TypeScript (strict), Zod validation, Helmet, CORS allowlist, Rate Limiting, Argon2id password hashing, HttpOnly Cookie Session + CSRF protection, RBAC (`ADMIN` / `MEMBER`).
+- **Database (Phase 2):** PostgreSQL + Prisma ORM (`User`, `Album`, `Song`, `Session`), migration `20261201141717_init`, seed dữ liệu mẫu.
 
-### Kiến trúc mục tiêu Cloud-Only (Phase 2+ — Kế hoạch, chưa triển khai)
-- **Cloud Server:** Oracle Cloud Always Free — Ampere A1 ARM64 (`VM.Standard.A1.Flex`, Ubuntu Server 24.04 ARM64, ưu tiên khu vực Singapore `ap-singapore-1` nếu còn tài nguyên; cấu hình tham chiếu `1 OCPU`, `6 GB RAM`, `50 GB+ Block Volume` nằm trong hạn mức Always Free).
-- **Backend:** Node.js, Express.js, TypeScript.
-- **Database:** PostgreSQL chạy trên cùng cloud server + **Prisma ORM** (chỉ lưu metadata, tài khoản, album, bài hát, quyền và link chia sẻ; **không** lưu dữ liệu nhị phân file nhạc trong database).
-- **Storage:** Block Volume của cloud server (`storage/music/`, `storage/covers/embedded/`, `storage/covers/manual/`, `storage/temp/`, `storage/quarantine/`, `storage/trash/`). Không public trực tiếp thư mục file nhạc riêng tư.
-- **Deployment & Networking:** Docker, Docker Compose, **Caddy** (reverse proxy + tự động HTTPS), **DuckDNS** (tên miền miễn phí), **Let's Encrypt** (chứng chỉ HTTPS miễn phí).
-- **Audio & Metadata:** HTML5 Audio API, HTTP Range Streaming (`206 Partial Content`), `music-metadata`.
+### Kế hoạch các giai đoạn sau (Phase 3–6 — Chưa triển khai)
+- **Cloud Server:** Oracle Cloud Always Free — Ampere A1 ARM64 (`VM.Standard.A1.Flex`, Ubuntu Server 24.04 ARM64).
+- **Storage (Phase 3):** Block Volume của cloud server (`storage/music/`, `storage/covers/embedded/`, `storage/covers/manual/`, `storage/temp/`, `storage/quarantine/`, `storage/trash/`).
+- **Audio Streaming & Sharing (Phase 4–5):** HTML5 Audio API, HTTP Range Streaming (`206 Partial Content`), `music-metadata`, Guest Share Links.
+- **Deployment & Networking (Phase 6):** Docker, Docker Compose, Caddy, DuckDNS, Let's Encrypt.
 
 ## 3. Yêu cầu chức năng & Trạng thái
 
@@ -62,9 +62,9 @@
 
 ## 6. Lộ trình triển khai (Đã cập nhật Cloud-Only)
 
-- **Phase 1 (Hoàn thành):** UI Foundation + Mock Data + Responsive + Mock Auth/RBAC + Spotify-style Profile.
-- **Phase 2 (Tiếp theo — chờ phê duyệt):** Backend Node.js + Express + TypeScript + PostgreSQL + Prisma ORM + Auth (Argon2id, HttpOnly Cookie Session, CSRF) + CRUD Album/Song + Sharing API.
-- **Phase 3:** Cloud Storage Pipeline (`storage/` trên Block Volume), Upload đa file, kiểm tra định dạng/checksum, `music-metadata`, `covers/embedded/` & `covers/manual/`.
+- **Phase 1 (Hoàn thành):** UI Foundation + Mock Data + Responsive + Spotify-style Profile.
+- **Phase 2 (Hoàn thành):** Backend Node.js + Express + TypeScript + PostgreSQL + Prisma ORM + Auth (Argon2id, HttpOnly Cookie Session, CSRF, Rate Limit) + RBAC + CRUD Users/Albums/Songs (metadata) + Kết nối Frontend + Automated Tests (`10/10` PASS).
+- **Phase 3 (Tiếp theo — chờ phê duyệt):** Cloud Storage Pipeline (`storage/`), Upload đa file thực tế, kiểm tra magic bytes/checksum SHA-256, `music-metadata`, `covers/embedded/` & `covers/manual/`.
 - **Phase 4:** HTML5 Audio API & Authenticated HTTP Range Streaming (`206 Partial Content`) cho Member & Guest Share Links.
 - **Phase 5:** Hoàn thiện UI Sharing (Guest View + tạo/thu hồi link), History bền vững & Cơ chế Backup/Restore 0 USD.
 - **Phase 6:** Docker Compose + Caddy + DuckDNS + Let's Encrypt trên Oracle Cloud Always Free & Kiểm thử toàn diện.

@@ -26,7 +26,16 @@ import { formatDateShort, formatDuration, formatFileSize } from '../utils/format
 type AdminTab = 'trash' | 'all-files' | 'users';
 
 export function AdminPage() {
-  const { accounts, currentUser, isAdmin, logout, adminCreateUser, adminDeleteUser } = useAuth();
+  const {
+    accounts,
+    currentUser,
+    isAdmin,
+    logout,
+    adminCreateUser,
+    adminUpdateUserRole,
+    adminUpdateUserStatus,
+    adminDeleteUser,
+  } = useAuth();
   const {
     allSongs,
     songs,
@@ -48,6 +57,7 @@ export function AdminPage() {
   const [isCreateUserOpen, setIsCreateUserOpen] = useState(false);
   const [newDisplayName, setNewDisplayName] = useState('');
   const [newUsername, setNewUsername] = useState('');
+  const [newEmail, setNewEmail] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [newRole, setNewRole] = useState<UserRole>('user');
   const [newAccent, setNewAccent] = useState(ACCENT_PRESETS[0].hex);
@@ -95,6 +105,7 @@ export function AdminPage() {
   const openCreateUserModal = () => {
     setNewDisplayName('');
     setNewUsername('');
+    setNewEmail('');
     setNewPassword('');
     setNewRole('user');
     setNewAccent(ACCENT_PRESETS[0].hex);
@@ -102,11 +113,12 @@ export function AdminPage() {
     setIsCreateUserOpen(true);
   };
 
-  const handleCreateUserSubmit = (e: React.FormEvent) => {
+  const handleCreateUserSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = adminCreateUser({
+    const res = await adminCreateUser({
       displayName: newDisplayName,
       username: newUsername,
+      email: newEmail.trim() || `${newUsername.trim().toLowerCase()}@mymusic.local`,
       password: newPassword,
       role: newRole,
       accentColor: newAccent,
@@ -325,21 +337,48 @@ export function AdminPage() {
                   </div>
                 </div>
 
-                <div className="flex shrink-0 items-center gap-2">
+                <div className="flex shrink-0 flex-wrap items-center gap-2">
                   <span
                     className="h-4 w-4 rounded-full border border-white/20"
                     style={{ backgroundColor: acc.preferences.accentColor }}
                     title={`Màu chủ đạo: ${acc.preferences.accentColor}`}
                   />
                   {!isSelf && (
-                    <button
-                      type="button"
-                      onClick={() => setConfirmDeleteAccount(acc)}
-                      className="inline-flex items-center gap-1.5 rounded-full border border-rose-500/30 bg-rose-500/10 px-3 py-1.5 text-xs font-semibold text-rose-300 transition-colors hover:bg-rose-500/20"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                      <span>Thu hồi tài khoản</span>
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void adminUpdateUserRole(acc.id, isRoleAdmin ? 'user' : 'admin')
+                        }
+                        className="rounded-full border border-white/15 px-3 py-1 text-xs font-semibold text-[#B3B3B3] hover:bg-white/10 hover:text-white"
+                      >
+                        {isRoleAdmin ? 'Hạ xuống User' : 'Nâng lên Admin'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void adminUpdateUserStatus(
+                            acc.id,
+                            acc.status === 'DISABLED' ? 'ACTIVE' : 'DISABLED'
+                          )
+                        }
+                        className={`rounded-full border px-3 py-1 text-xs font-semibold ${
+                          acc.status === 'DISABLED'
+                            ? 'border-[#1DB954]/40 bg-[#1DB954]/10 text-[#1DB954]'
+                            : 'border-amber-500/30 bg-amber-500/10 text-amber-300'
+                        }`}
+                      >
+                        {acc.status === 'DISABLED' ? 'Mở khóa' : 'Khóa'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteAccount(acc)}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-rose-500/30 bg-rose-500/10 px-3 py-1.5 text-xs font-semibold text-rose-300 transition-colors hover:bg-rose-500/20"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        <span>Thu hồi</span>
+                      </button>
+                    </>
                   )}
                 </div>
               </div>
@@ -508,7 +547,7 @@ export function AdminPage() {
 
             <div>
               <label className="mb-1.5 block text-xs font-semibold text-[#B3B3B3]">
-                Mật khẩu *
+                Mật khẩu * (tối thiểu 6 ký tự)
               </label>
               <input
                 type="password"
@@ -517,10 +556,26 @@ export function AdminPage() {
                   setNewPassword(e.target.value);
                   if (createUserError) setCreateUserError('');
                 }}
-                placeholder="Tối thiểu 4 ký tự"
+                placeholder="Tối thiểu 6 ký tự"
                 className="w-full rounded-lg border border-white/10 bg-[#242424] px-3.5 py-2.5 text-sm text-white outline-none focus:border-[#1DB954]"
               />
             </div>
+          </div>
+
+          <div>
+            <label className="mb-1.5 block text-xs font-semibold text-[#B3B3B3]">
+              Email *
+            </label>
+            <input
+              type="email"
+              value={newEmail}
+              onChange={(e) => {
+                setNewEmail(e.target.value);
+                if (createUserError) setCreateUserError('');
+              }}
+              placeholder="vd: baongoc@mymusic.local"
+              className="w-full rounded-lg border border-white/10 bg-[#242424] px-3.5 py-2.5 text-sm text-white outline-none focus:border-[#1DB954]"
+            />
           </div>
 
           <div>

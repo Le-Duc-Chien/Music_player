@@ -1,6 +1,6 @@
 # Database Design — My Music (PostgreSQL + Prisma ORM)
 
-> **Trạng thái:** **Kế hoạch cho Phase 2+** (chưa khởi tạo database).
+> **Trạng thái:** **Phase 2 Đã triển khai** 4 bảng cốt lõi (`users`, `sessions`, `albums`, `songs`) bằng **PostgreSQL + Prisma ORM** (`server/prisma/schema.prisma`, migration `20261201141717_init`). Các bảng mở rộng (`user_song_states`, `share_links`) và lưu trữ file vật lý (`storagePath`, `checksum`) thuộc **Kế hoạch Phase 3–5** (chưa triển khai).
 > **Thay đổi kiến trúc (2026-12-01):** Chuyển từ thiết kế SQLite cục bộ sang **PostgreSQL chạy trên cùng Cloud Server** kết hợp **Prisma ORM** để phục vụ mô hình Cloud-Only, nhiều người dùng (Admin/Member/Guest), phiên đăng nhập (Session) và chia sẻ link.
 > **Nguyên tắc bắt buộc:** Database **chỉ lưu metadata**, tuyệt đối không lưu dữ liệu nhị phân của file nhạc hay ảnh bìa.
 

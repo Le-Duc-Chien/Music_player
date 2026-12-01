@@ -1,0 +1,177 @@
+{
+  "info": {
+    "name": "My Music — Phase 2 REST API",
+    "description": "Postman collection for Phase 2 (Auth with HttpOnly Cookie + CSRF, Users RBAC, Albums, Songs metadata).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:3001/api" },
+    { "key": "csrfToken", "value": "" },
+    { "key": "albumId", "value": "" },
+    { "key": "songId", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "Health",
+      "item": [
+        {
+          "name": "GET /health",
+          "request": { "method": "GET", "url": "{{baseUrl}}/health" }
+        }
+      ]
+    },
+    {
+      "name": "Auth",
+      "item": [
+        {
+          "name": "POST /auth/login",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json.data && json.data.csrfToken) pm.collectionVariables.set('csrfToken', json.data.csrfToken);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"username\": \"admin\",\n  \"password\": \"admin123\"\n}" },
+            "url": "{{baseUrl}}/auth/login"
+          }
+        },
+        {
+          "name": "GET /auth/me",
+          "request": { "method": "GET", "url": "{{baseUrl}}/auth/me" }
+        },
+        {
+          "name": "POST /auth/logout",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "X-CSRF-Token", "value": "{{csrfToken}}" }],
+            "url": "{{baseUrl}}/auth/logout"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Users",
+      "item": [
+        { "name": "GET /users/me", "request": { "method": "GET", "url": "{{baseUrl}}/users/me" } },
+        {
+          "name": "PATCH /users/me",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-CSRF-Token", "value": "{{csrfToken}}" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"displayName\": \"My Display Name\",\n  \"accentColor\": \"#1DB954\"\n}" },
+            "url": "{{baseUrl}}/users/me"
+          }
+        },
+        { "name": "GET /users (Admin)", "request": { "method": "GET", "url": "{{baseUrl}}/users" } },
+        {
+          "name": "POST /users (Admin Provision)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-CSRF-Token", "value": "{{csrfToken}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"member_new\",\n  \"email\": \"member_new@mymusic.local\",\n  \"password\": \"Pass1234!\",\n  \"displayName\": \"New Member\",\n  \"role\": \"MEMBER\"\n}"
+            },
+            "url": "{{baseUrl}}/users"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Albums",
+      "item": [
+        { "name": "GET /albums", "request": { "method": "GET", "url": "{{baseUrl}}/albums" } },
+        {
+          "name": "POST /albums",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-CSRF-Token", "value": "{{csrfToken}}" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"name\": \"Evening Vibes\",\n  \"description\": \"Relaxing tracks\"\n}" },
+            "url": "{{baseUrl}}/albums"
+          }
+        },
+        { "name": "GET /albums/:id", "request": { "method": "GET", "url": "{{baseUrl}}/albums/{{albumId}}" } },
+        {
+          "name": "PATCH /albums/:id",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-CSRF-Token", "value": "{{csrfToken}}" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"name\": \"Evening Vibes Updated\"\n}" },
+            "url": "{{baseUrl}}/albums/{{albumId}}"
+          }
+        },
+        {
+          "name": "DELETE /albums/:id",
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "X-CSRF-Token", "value": "{{csrfToken}}" }],
+            "url": "{{baseUrl}}/albums/{{albumId}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Songs",
+      "item": [
+        { "name": "GET /songs", "request": { "method": "GET", "url": "{{baseUrl}}/songs" } },
+        {
+          "name": "POST /songs (Metadata only)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-CSRF-Token", "value": "{{csrfToken}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Midnight Echo\",\n  \"artist\": \"Nova Pulse\",\n  \"duration\": 215,\n  \"format\": \"FLAC\"\n}"
+            },
+            "url": "{{baseUrl}}/songs"
+          }
+        },
+        { "name": "GET /songs/:id", "request": { "method": "GET", "url": "{{baseUrl}}/songs/{{songId}}" } },
+        {
+          "name": "PATCH /songs/:id",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-CSRF-Token", "value": "{{csrfToken}}" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"title\": \"Midnight Echo (Remastered)\"\n}" },
+            "url": "{{baseUrl}}/songs/{{songId}}"
+          }
+        },
+        {
+          "name": "DELETE /songs/:id (Soft delete)",
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "X-CSRF-Token", "value": "{{csrfToken}}" }],
+            "url": "{{baseUrl}}/songs/{{songId}}"
+          }
+        }
+      ]
+    }
+  ]
+}

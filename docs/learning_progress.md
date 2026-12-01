@@ -1,8 +1,8 @@
 # Learning Progress — My Music
 
 ## Giai đoạn hiện tại
-- **Phase:** Phase 1 — UI Foundation
-- **Trạng thái:** Hoàn thành (Đã chạy dev server, build production và kiểm thử trực tiếp trên 5 viewport)
+- **Phase:** Phase 2 — Database & Backend (PostgreSQL + Prisma + Auth + RBAC + Frontend Integration)
+- **Trạng thái:** Hoàn thành Phase 1 & Phase 2 (`10/10` Vitest/Supertest tests PASS, `6/6` E2E browser checks PASS, build xanh cả `client/` và `server/`). **Phase 3 chưa bắt đầu (đang chờ phê duyệt).**
 - **Cập nhật lần cuối:** 2026-12-01
 
 ---
@@ -25,6 +25,13 @@
   - **Sửa văn bản UI Phase 1:** Cập nhật các mô tả cũ (`PC cá nhân`, `mạng Wi-Fi`, `SQLite`, `Local PC Only`) trong `SettingsPage.tsx` và `UploadPage.tsx` sang mô tả chính xác của kiến trúc Cloud mục tiêu (`Cloud Server`, `PostgreSQL`, `Cloud Storage`, `truy cập qua Internet`). Không thay đổi logic hay triển khai Backend.
   - **Kiểm chứng:** `npm run build` (`tsc && vite build`) thành công trong `390ms` (0 lỗi TypeScript); kiểm thử trực tiếp trên trình duyệt Desktop (`1440px`) & Mobile (`390px`) xác nhận điều hướng, Settings, Upload mẫu, Album và Music Player mô phỏng hoạt động bình thường, 0 lỗi console, 0 tràn ngang.
   - **Trạng thái:** Phase 1 đã hoàn tất & đóng gói an toàn. Phase 2 chưa bắt đầu (đang chờ phê duyệt).
+- **Hoàn thành Phase 2 (Backend + PostgreSQL + Prisma + Auth + Frontend Integration):**
+  - **Backend Architecture (`server/`):** Khởi tạo Express 5 + TypeScript theo kiến trúc phân lớp (`config/`, `controllers/`, `services/`, `routes/`, `middleware/`, `validators/`, `utils/`, `types/`).
+  - **PostgreSQL + Prisma ORM:** Triển khai 4 model cốt lõi (`User`, `Album`, `Song`, `Session`) với UUID PK, FK constraints (`Album -> Song` dùng `ON DELETE SET NULL`), unique `username`/`email`, indexes, migration `20261201141717_init` và seed `prisma/seed.ts` (3 tài khoản Argon2id, 6 album, 23 bài hát metadata). Bổ sung script `scripts/local-postgres.ts` dùng `embedded-postgres` (UTF-8) phục vụ dev/test cục bộ không cần Docker.
+  - **Auth & Security:** Argon2id, HttpOnly Cookie (`mymusic_session`), SHA-256 session `tokenHash`, CSRF protection (`X-CSRF-Token`), Rate Limiting (`express-rate-limit`), Helmet, CORS allowlist, Zod validation, centralized error handler. Không lưu auth token trong `localStorage`.
+  - **REST APIs & RBAC:** `/api/auth/*`, `/api/users/*` (me + Admin list/create/role/status/delete), `/api/albums/*`, `/api/songs/*` (metadata only, ownership check, soft delete cho Member, restore & permanent delete cho Admin). Kèm Postman collection (`docs/postman_collection.json`).
+  - **Frontend Integration:** Kết nối `AuthContext` & `MusicContext` với Backend qua `services/api.ts` và Vite proxy (`/api`), hỗ trợ loading state, xử lý session hết hạn (`401`), giữ nguyên 100% giao diện Phase 1.
+  - **Kiểm chứng:** `npm test` (Vitest + Supertest trên PostgreSQL thật): **10/10 PASS**; `npm run build` (`client` + `server`): **0 lỗi TypeScript**; E2E browser check: **6/6 PASS**, 0 lỗi console.
 
 ## 2. File đã tạo và chỉnh sửa
 - Root: `.gitignore`, `.env.example`, `README.md`

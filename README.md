@@ -3,9 +3,8 @@
 Website nghe nhạc cá nhân & nhóm nhỏ vận hành **100% trên Cloud** (mục tiêu chi phí **0 USD/tháng**, Strict Free-Tier), giao diện Dark Mode lấy cảm hứng từ Spotify.
 
 > **Trạng thái hiện tại:**
-> - **Đã hoàn thành:** **Phase 1 — UI Foundation** (React + Vite + TypeScript + Tailwind CSS, Mock Data, Responsive 5 viewport, Login/RBAC, Trang Hồ sơ chuẩn Spotify, Trang Quản trị Admin).
-> - **Đã cập nhật tài liệu kiến trúc:** Chuyển lộ trình Phase 2+ sang **Cloud-Only Runtime (0 USD/tháng)** với Oracle Cloud Always Free (Ampere A1 ARM64) + PostgreSQL + Prisma ORM + Docker Compose + Caddy + DuckDNS + Let's Encrypt.
-> - **Chưa triển khai:** Backend (`server/`), Database PostgreSQL, Cloud Deployment (đang chờ phê duyệt để bắt đầu Phase 2).
+> - **Đã hoàn thành:** **Phase 1 (UI Foundation)** & **Phase 2 (Backend Express + TypeScript + PostgreSQL + Prisma ORM + Argon2id + HttpOnly Cookie Session + CSRF + RBAC + Frontend Integration)**.
+> - **Chưa triển khai (Chờ phê duyệt):** Phase 3 (Upload file nhạc vật lý & Cloud Storage), Phase 4 (HTTP Range Audio Streaming), Phase 5 (Guest Share Links & Backup Scripts), Phase 6 (Docker Compose + Caddy + DuckDNS + Let's Encrypt trên Oracle Cloud Always Free).
 
 ## Tính năng đã hoàn thành (Phase 1 — Mock UI)
 
@@ -46,17 +45,34 @@ tar -xzf backup_storage_YYYY-MM-DD.tar.gz -C /
 # Đối chiếu số bản ghi bảng songs với số file thực tế trong storage/music/ và kiểm tra SHA-256
 ```
 
-## Chạy thử Frontend (Phase 1 — Development)
+## Chạy phát triển cục bộ (Phase 2 — Frontend + Backend + PostgreSQL)
 
 ```bash
+# Terminal 1: Khởi chạy PostgreSQL cục bộ (UTF-8, port 5433)
+cd server
+npm install
+npm run db:local
+
+# Terminal 2: Chạy migration, seed dữ liệu mẫu và khởi chạy Backend API (port 3001)
+cd server
+npx prisma migrate deploy
+npm run db:seed
+npm run dev
+
+# Terminal 3: Khởi chạy Frontend (port 5173, tự động proxy /api -> 3001)
 cd client
 npm install
 npm run dev
 ```
 
-Build production:
+### Chạy Automated Tests & Build
 
 ```bash
-cd client
-npm run build
+# Backend integration tests (Vitest + Supertest)
+cd server && npm test && npm run build
+
+# Frontend production build
+cd client && npm run build
 ```
+
+Tài liệu Postman collection cho Phase 2 nằm tại [docs/postman_collection.json](file:///D:/Music_player/docs/postman_collection.json).

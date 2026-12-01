@@ -18,15 +18,18 @@ export function LoginPage() {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState('');
 
-  const handleLoginSubmit = (e: React.FormEvent) => {
+  const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!username.trim() || !password) {
       setError('Vui lòng nhập đầy đủ tên đăng nhập và mật khẩu.');
       return;
     }
-    const result = login(username, password);
+    setIsSubmitting(true);
+    const result = await login(username, password);
+    setIsSubmitting(false);
     if (!result.ok) {
       setError(result.error ?? 'Đăng nhập thất bại.');
     }
@@ -127,9 +130,10 @@ export function LoginPage() {
 
             <button
               type="submit"
-              className="mt-2 flex w-full items-center justify-center gap-2 rounded-full bg-[#1DB954] py-3 text-sm font-bold text-black shadow-lg transition-colors hover:bg-[#1ed760]"
+              disabled={isSubmitting}
+              className="mt-2 flex w-full items-center justify-center gap-2 rounded-full bg-[#1DB954] py-3 text-sm font-bold text-black shadow-lg transition-colors hover:bg-[#1ed760] disabled:opacity-50"
             >
-              <span>Đăng nhập</span>
+              <span>{isSubmitting ? 'Đang xác thực...' : 'Đăng nhập'}</span>
               <ArrowRight className="h-4 w-4 stroke-[2.5]" />
             </button>
           </form>

@@ -1,6 +1,8 @@
 # API Specification — My Music (Cloud REST API)
 
-> **Trạng thái:** **Kế hoạch cho Phase 2+** (Phase 1 hiện tại đang chạy Frontend với Mock Data trong `client/src/services/mockData.ts`).
+> **Trạng thái:**
+> - **Đã triển khai (Phase 2):** `/api/health`, `/api/auth/*`, `/api/users/*`, `/api/albums/*`, `/api/songs/*` (metadata only, có RBAC, ownership check, pagination, search, soft/permanent delete). Xem bộ Postman collection tại [postman_collection.json](file:///D:/Music_player/docs/postman_collection.json).
+> - **Kế hoạch (Phase 3–5 — Chưa triển khai):** `/api/upload/*`, `/api/stream/*`, `/api/covers/*`, `/api/shares/*`, `/api/public/share/*`, `/api/admin/system`.
 > **Base URL (Production Cloud):** `https://<subdomain>.duckdns.org/api` (qua Caddy reverse proxy + Let's Encrypt HTTPS).
 
 ## 1. Quy ước Bảo mật & Xác thực
