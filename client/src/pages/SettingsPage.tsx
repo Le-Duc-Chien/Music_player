@@ -351,8 +351,10 @@ export function SettingsPage() {
               <Server className="h-5 w-5" />
             </div>
             <div>
-              <h2 className="text-base font-bold text-white">Máy chủ & Sao lưu</h2>
-              <p className="text-xs text-[#B3B3B3]">Chạy trên PC cá nhân trong mạng Wi-Fi</p>
+              <h2 className="text-base font-bold text-white">Cloud Server & Sao lưu</h2>
+              <p className="text-xs text-[#B3B3B3]">
+                Vận hành trên Cloud Server, truy cập qua Internet
+              </p>
             </div>
           </div>
 
@@ -364,19 +366,19 @@ export function SettingsPage() {
               </span>
             </div>
             <div className="flex items-center justify-between">
-              <span className="text-[#B3B3B3]">Cổng API dự kiến</span>
-              <span className="font-mono text-white">http://localhost:3001/api</span>
+              <span className="text-[#B3B3B3]">Kiến trúc truy cập</span>
+              <span className="font-mono text-white">Cloud Server · HTTPS (Phase 6)</span>
             </div>
             <div className="flex items-center justify-between">
               <span className="text-[#B3B3B3]">Cơ sở dữ liệu</span>
               <span className="inline-flex items-center gap-1 text-white">
-                <Database className="h-3.5 w-3.5" style={{ color: currentAccent }} /> SQLite (Phase 2)
+                <Database className="h-3.5 w-3.5" style={{ color: currentAccent }} /> PostgreSQL (Phase 2)
               </span>
             </div>
             <div className="flex items-center justify-between">
-              <span className="text-[#B3B3B3]">Bảo vệ dữ liệu</span>
+              <span className="text-[#B3B3B3]">Lưu trữ nhạc</span>
               <span className="inline-flex items-center gap-1" style={{ color: currentAccent }}>
-                <ShieldCheck className="h-3.5 w-3.5" /> Local PC Only
+                <ShieldCheck className="h-3.5 w-3.5" /> Cloud Storage (Riêng tư)
               </span>
             </div>
           </div>
@@ -386,8 +388,9 @@ export function SettingsPage() {
             onClick={() =>
               showToast({
                 type: 'info',
-                title: 'Sao lưu dữ liệu (Phase 5)',
-                message: 'Chức năng sao lưu SQLite & metadata sẽ được kích hoạt sau khi có Backend.',
+                title: 'Sao lưu Cloud (Phase 5)',
+                message:
+                  'Chức năng sao lưu PostgreSQL & Cloud Storage sẽ được kích hoạt sau khi có Backend.',
               })
             }
             className="mt-4 w-full rounded-full border border-white/15 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-white/10"

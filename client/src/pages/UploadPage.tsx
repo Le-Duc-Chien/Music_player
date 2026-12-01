@@ -258,7 +258,7 @@ export function UploadPage({ onOpenCreateAlbum }: UploadPageProps) {
         type: 'success',
         title: `Mô phỏng hoàn tất (${newMockSongs.length} bài hát)`,
         message:
-          'Phase 1 Mock UI: File chưa được lưu lên ổ đĩa server (sẽ kết nối backend ở Phase 3).',
+          'Phase 1 Mock UI: File chưa được lưu lên Cloud Storage (sẽ kết nối backend ở Phase 3).',
       });
     }, 850);
   };
@@ -290,8 +290,8 @@ export function UploadPage({ onOpenCreateAlbum }: UploadPageProps) {
         <p className="leading-relaxed">
           <strong className="font-semibold text-white">Chế độ Phase 1 (Mock UI):</strong> Giao diện
           cho phép kéo thả, kiểm tra trùng tên, chỉnh sửa metadata, chọn ảnh bìa thủ công và mô phỏng
-          tiến trình tải lên trong phiên hiện tại. Lưu file thực tế lên PC server sẽ được triển khai
-          ở Phase 3.
+          tiến trình tải lên trong phiên hiện tại. Lưu file thực tế lên Cloud Storage trên Cloud
+          Server sẽ được triển khai ở Phase 3.
         </p>
       </div>
 
