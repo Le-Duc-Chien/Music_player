@@ -1,0 +1,52 @@
+# Learning Progress — My Music
+
+## Giai đoạn hiện tại
+- **Phase:** Phase 1 — UI Foundation
+- **Trạng thái:** Hoàn thành (Đã chạy dev server, build production và kiểm thử trực tiếp trên 5 viewport)
+- **Cập nhật lần cuối:** 2026-12-01
+
+---
+
+## 1. Công việc đã hoàn thành
+- Kiểm tra môi trường Sandbox (`Node v24.14.1`, `npm 10.9.0`) và thư mục `D:\Music_player`.
+- Khởi tạo Frontend React + Vite + TypeScript + Tailwind CSS v4 + Lucide Icons trong `client/`.
+- Xây dựng Design System Spotify-inspired Dark Mode (`#121212`, `#000000`, `#181818`, `#242424`, `#1DB954`).
+- Tạo bộ Mock Data tách riêng (`services/mockData.ts`) gồm 6 album, 22 bài hát (nhiều nghệ sĩ, định dạng MP3/WAV/FLAC/M4A, 2 bài chưa có album, có dữ liệu Recently Played & Recently Added) cùng trình tạo SVG Artwork nội bộ không lỗi ảnh.
+- Xây dựng state quản lý tập trung (`MusicContext`, `ToastContext`) tuân thủ Business Rules (xóa album giữ nguyên bài hát, xác nhận khi xóa, cảnh báo file trùng, ảnh bìa thủ công ưu tiên hơn ảnh nhúng).
+- Xây dựng đầy đủ các component layout, modals, queue drawer, toast notifications, Desktop Bottom Player, Mobile Mini Player và Full-screen Mobile Player.
+- Xây dựng đầy đủ 7 trang: Home, Search, Songs, Albums, Album Detail, Upload UI và Settings.
+- Kiểm thử trực tiếp bằng trình duyệt trên `1440px`, `1024px`, `768px`, `390px`, `360px` và xác minh production build.
+- Hoàn thiện bộ tài liệu bắt buộc trong `docs/` và `README.md`.
+- **Cập nhật thêm (Cấp tài khoản độc quyền cho Admin):** Bỏ hoàn toàn chức năng tự tạo tài khoản trên `LoginPage.tsx` (chỉ còn màn hình đăng nhập). Chuyển toàn bộ quyền cấp/thu hồi tài khoản vào tab **Quản lý Tài khoản** trong `AdminPage.tsx` (`adminCreateUser`, `adminDeleteUser`). Đã kiểm thử end-to-end: Admin cấp tài khoản `khanhlinh / 1234` → đăng xuất → đăng nhập thành công bằng `khanhlinh` với không gian độc lập và không thấy trang Admin (0 lỗi console).
+- **Cập nhật thêm (Trang Hồ sơ Account chuẩn Spotify):** Tham khảo trực tiếp trang Profile của Spotify (`open.spotify.com/user/...`), xây dựng `ProfilePage.tsx` với Hero gradient chuyển màu liền mạch xuống `#121212`, Avatar tròn lớn có bóng đổ và hỗ trợ tải ảnh đại diện tùy chỉnh, tên hiển thị đậm cỡ lớn, dòng thống kê gọn (`Album cá nhân • Bài hát • Yêu thích • @username`), Action Bar (`Chỉnh sửa hồ sơ` + menu `...`), **Nghệ sĩ nghe nhiều nhất** (card tròn), **Bài hát nghe nhiều nhất** (danh sách đánh số) và **Album cá nhân** (card vuông bo góc + nút Play khi hover). Đồng thời nâng cấp `Header.tsx` với nút **Avatar tròn mở Menu tài khoản** chuẩn Spotify. Đã kiểm thử Desktop (`1440px`) & Mobile (`390px`) — 0 lỗi console, 0 tràn ngang.
+- **Cập nhật kiến trúc Cloud-Only 0 USD (Tài liệu — chưa đổi code):** Kiểm tra hiện trạng dự án (`D:\Music_player`, chưa có `.git`, Phase 1 Frontend hoàn chỉnh), xác minh chính sách chính thức của Oracle Cloud Always Free, DuckDNS và Let's Encrypt; cập nhật đồng bộ toàn bộ tài liệu sang kiến trúc **Cloud-Only Runtime (0 USD/tháng)**: Oracle Cloud Always Free Ampere A1 ARM64 + PostgreSQL + Prisma ORM + Block Volume Storage + Docker Compose + Caddy + DuckDNS + Let's Encrypt + cơ chế Backup 0 USD. Đang chờ phê duyệt trước khi triển khai Phase 2.
+
+## 2. File đã tạo và chỉnh sửa
+- Root: `.gitignore`, `.env.example`, `README.md`
+- Client config: `client/vite.config.ts`, `client/tsconfig.json`, `client/index.html`, `client/src/index.css`, `client/src/main.tsx`, `client/src/App.tsx`
+- Types & Utils & Data: `client/src/types/music.ts`, `client/src/utils/format.ts`, `client/src/utils/artwork.ts`, `client/src/services/mockData.ts`
+- Contexts & Hooks: `client/src/contexts/ToastContext.tsx`, `client/src/contexts/MusicContext.tsx`, `client/src/hooks/useMusic.ts`
+- Components: `Sidebar.tsx`, `MobileNav.tsx`, `Header.tsx`, `MusicPlayer.tsx`, `MobilePlayerScreen.tsx`, `QueueDrawer.tsx`, `ToastContainer.tsx`, `Modal.tsx`, `AlbumModal.tsx`, `EditSongModal.tsx`, `ConfirmModal.tsx`
+- Pages: `HomePage.tsx`, `SearchPage.tsx`, `SongsPage.tsx`, `AlbumsPage.tsx`, `AlbumDetailPage.tsx`, `UploadPage.tsx`, `SettingsPage.tsx`
+- Docs: `docs/SRS.md`, `docs/DATABASE_DESIGN.md`, `docs/API_SPECIFICATION.md`, `docs/UI_DESIGN.md`, `docs/TEST_PLAN.md`, `docs/TEST_CASES.md`, `docs/learning_progress.md`
+
+## 3. Kiến thức đã áp dụng
+- Kiến trúc React + TypeScript strict mode (`verbatimModuleSyntax`, `noUnusedLocals`, `erasableSyntaxOnly`).
+- Tailwind CSS v4 với `@tailwindcss/vite` và `@theme` tokens.
+- Responsive layout 3 tầng (Desktop full sidebar, Tablet icon rail, Mobile bottom nav + floating mini player + full-screen player) không tràn ngang.
+- Tạo SVG Data-URI artwork để đảm bảo 0 broken images và tải tức thì.
+
+## 4. Lỗi phát hiện & Lỗi đã xử lý
+1. **Lỗi PowerShell nuốt dấu `--` khi chạy `npm create vite` và `npm run dev`:**
+   - *Phát hiện:* `npm create vite` ban đầu tạo template vanilla-ts; và `npm run dev -- --port 5173` truyền `5173` thành thư mục root cho Vite khiến `GET /` trả về `404`.
+   - *Đã xử lý:* Cài đặt React + `@vitejs/plugin-react`, cấu hình `vite.config.ts`/`tsconfig.json` chuẩn React TS, và khởi chạy dev server bằng `npx vite --port 5173 --strictPort`.
+2. **Toast Notification ở góc dưới bên phải có thể che tạm nút "Tải lên" trên trang Upload:**
+   - *Phát hiện:* Trong quá trình kiểm thử QA trên trình duyệt.
+   - *Đã xử lý:* Chuyển vị trí `ToastContainer` lên góc trên bên phải (`top-20 right-4`) ngay dưới Header với `pointer-events-none` cho container.
+
+## 5. Công việc còn lại (Các Phase sau — Kiến trúc Cloud-Only 0 USD)
+- **Phase 2 (Chờ phê duyệt):** Khởi tạo Backend `server/` (Node.js + Express + TypeScript + PostgreSQL + Prisma ORM), Auth bảo mật (Argon2id, HttpOnly Cookie Session, CSRF, Rate Limit), CRUD Album/Song & Sharing API, kết nối Frontend.
+- **Phase 3:** Cloud Storage Pipeline trên Block Volume (`music/`, `covers/embedded/`, `covers/manual/`, `temp/`, `quarantine/`, `trash/`), kiểm tra định dạng thật (magic bytes), lưu tên UUID, kiểm tra SHA-256 và trích xuất `music-metadata`.
+- **Phase 4:** Tích hợp HTML5 Audio API & Authenticated HTTP Range Streaming (`206 Partial Content`) cho Member và Guest Share Links.
+- **Phase 5:** Giao diện Chia sẻ (Share Modal + Guest View), Lịch sử nghe bền vững & Script Backup/Restore 0 USD (PostgreSQL + Storage → Oracle Always Free Object Storage 20GB / tùy chọn tải về PC).
+- **Phase 6:** Triển khai Docker Compose + Caddy + DuckDNS + Let's Encrypt trên Oracle Cloud Always Free (Ampere A1 ARM64) & Kiểm thử toàn diện.
