@@ -25,6 +25,10 @@ export interface AuthUser {
 
 export type RepeatMode = 'off' | 'all' | 'one';
 
+export type PlaybackRate = 0.5 | 0.75 | 1 | 1.25 | 1.5;
+
+export const PLAYBACK_RATES: PlaybackRate[] = [0.5, 0.75, 1, 1.25, 1.5];
+
 export type PageId =
   | 'home'
   | 'search'
@@ -64,6 +68,7 @@ export interface Song {
   playCount: number;
   isDeleted?: boolean; // Soft delete (hidden from normal user)
   deletedAt?: string | null; // ISO string when hidden
+  hasAudioFile?: boolean; // True when physical audio file exists in Cloud Storage
 }
 
 export interface UploadDraftItem {

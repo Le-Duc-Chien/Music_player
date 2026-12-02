@@ -1,3 +1,4 @@
+import fsSync, { type ReadStream } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -185,6 +186,24 @@ export class FilesystemStorage implements IStorageProvider {
     } catch {
       return false;
     }
+  }
+
+  async getFileStat(relativeKey: string): Promise<{ size: number }> {
+    const fullPath = this.resolveSafePath(relativeKey);
+    const stat = await fs.stat(fullPath);
+    return { size: stat.size };
+  }
+
+  createReadStream(
+    relativeKey: string,
+    options?: { start?: number; end?: number }
+  ): ReadStream {
+    const fullPath = this.resolveSafePath(relativeKey);
+    return fsSync.createReadStream(fullPath, {
+      ...(options?.start !== undefined ? { start: options.start } : {}),
+      ...(options?.end !== undefined ? { end: options.end } : {}),
+      highWaterMark: 64 * 1024, // 64KB chunks — low memory footprint
+    });
   }
 
   async readBuffer(relativeKey: string): Promise<Buffer> {

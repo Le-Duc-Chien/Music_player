@@ -22,12 +22,17 @@ export function MobilePlayerScreen() {
     currentSong,
     getAlbumById,
     isPlaying,
+    isBuffering,
+    playbackError,
     currentTime,
+    audioDuration,
     volume,
     isMuted,
     isShuffle,
     repeatMode,
+    playbackRate,
     togglePlay,
+    retryPlayback,
     nextTrack,
     prevTrack,
     seekTo,
@@ -35,12 +40,13 @@ export function MobilePlayerScreen() {
     toggleMute,
     toggleShuffle,
     cycleRepeat,
+    setPlaybackRate,
   } = useMusic();
 
   if (!isMobilePlayerOpen) return null;
 
   const album = getAlbumById(currentSong?.albumId ?? null);
-  const duration = currentSong?.duration ?? 0;
+  const duration = audioDuration > 0 ? audioDuration : currentSong?.duration ?? 0;
   const progressPercent = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
   const effectiveVolume = isMuted ? 0 : volume;
 
@@ -58,7 +64,7 @@ export function MobilePlayerScreen() {
         </button>
         <div className="text-center">
           <p className="text-[11px] font-semibold tracking-wider text-[#B3B3B3] uppercase">
-            Đang phát (Mô phỏng)
+            {isBuffering ? 'Đang tải âm thanh...' : 'Đang phát'}
           </p>
           <p className="max-w-[200px] truncate text-xs font-medium text-white">
             {album?.name ?? 'Bài hát lẻ'}
@@ -193,8 +199,33 @@ export function MobilePlayerScreen() {
         </button>
       </div>
 
-      {/* Volume */}
+      {/* Playback Error on Mobile */}
+      {playbackError && (
+        <div className="mb-4 flex items-center justify-between gap-2 rounded-xl border border-rose-500/30 bg-rose-500/15 px-3 py-2 text-xs text-rose-200">
+          <span className="truncate">{playbackError}</span>
+          <button
+            type="button"
+            onClick={retryPlayback}
+            className="shrink-0 rounded-full bg-white/15 px-2.5 py-1 font-semibold text-white"
+          >
+            Thử lại
+          </button>
+        </div>
+      )}
+
+      {/* Volume + Speed */}
       <div className="flex items-center gap-3">
+        <button
+          type="button"
+          onClick={() => {
+            const speeds = [0.5, 0.75, 1, 1.25, 1.5] as const;
+            const next = speeds[(speeds.indexOf(playbackRate) + 1) % speeds.length];
+            setPlaybackRate(next);
+          }}
+          className="rounded-md border border-white/15 px-2 py-0.5 text-xs font-bold tabular-nums text-white"
+        >
+          {playbackRate}x
+        </button>
         <button
           type="button"
           onClick={toggleMute}

@@ -29,6 +29,7 @@ storage/temp/*
 storage/quarantine/*
 storage/trash/*
 server/storage/
+db/
 backups/*
 
 # Logs & Editor

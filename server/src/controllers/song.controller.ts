@@ -1,8 +1,10 @@
 import type { NextFunction, Request, Response } from 'express';
 import { songService } from '../services/song.service.js';
 import { uploadService, type UploadMetadataOverride } from '../services/upload.service.js';
+import { getStorage } from '../storage/storage.factory.js';
+import { parseSingleByteRange } from '../utils/httpRange.js';
 import { BadRequestError } from '../utils/errors.js';
-import { sendSuccess } from '../utils/response.js';
+import { sendError, sendSuccess } from '../utils/response.js';
 
 export const songController = {
   async list(req: Request, res: Response, next: NextFunction) {
@@ -128,6 +130,81 @@ export const songController = {
         String(req.params.id),
         albumId
       );
+      return sendSuccess(res, updated);
+    } catch (err) {
+      return next(err);
+    }
+  },
+
+  async stream(req: Request, res: Response, next: NextFunction) {
+    try {
+      const { storageKey, size, contentType } = await songService.getStreamInfo(
+        req.user!,
+        String(req.params.id)
+      );
+
+      if (size <= 0) {
+        res.setHeader('Content-Range', 'bytes */0');
+        return sendError(res, 416, 'RANGE_NOT_SATISFIABLE', 'File âm thanh rỗng.');
+      }
+
+      const storage = getStorage();
+      const rangeHeader = req.headers.range;
+
+      res.setHeader('Accept-Ranges', 'bytes');
+      res.setHeader('Content-Type', contentType);
+      res.setHeader('Cache-Control', 'private, no-store');
+
+      let start: number | undefined;
+      let end: number | undefined;
+
+      if (rangeHeader) {
+        const parsed = parseSingleByteRange(rangeHeader, size);
+        if (parsed.kind === 'invalid') {
+          res.setHeader('Content-Range', `bytes */${size}`);
+          return sendError(res, 416, 'RANGE_NOT_SATISFIABLE', 'Phạm vi byte yêu cầu không hợp lệ.');
+        }
+
+        start = parsed.start;
+        end = parsed.end;
+        res.status(206);
+        res.setHeader('Content-Range', `bytes ${start}-${end}/${size}`);
+        res.setHeader('Content-Length', String(parsed.chunkSize));
+      } else {
+        res.status(200);
+        res.setHeader('Content-Length', String(size));
+      }
+
+      const stream = storage.createReadStream(storageKey, { start, end });
+
+      // Prevent file descriptor leaks on client disconnect or abort
+      const cleanup = () => {
+        if (!stream.destroyed) {
+          stream.destroy();
+        }
+      };
+      req.on('aborted', cleanup);
+      res.on('close', cleanup);
+
+      stream.on('error', () => {
+        cleanup();
+        if (!res.headersSent) {
+          sendError(res, 500, 'STREAM_ERROR', 'Lỗi đọc luồng âm thanh.');
+        } else if (!res.writableEnded) {
+          res.end();
+        }
+      });
+
+      stream.pipe(res);
+      return;
+    } catch (err) {
+      return next(err);
+    }
+  },
+
+  async recordPlay(req: Request, res: Response, next: NextFunction) {
+    try {
+      const updated = await songService.recordPlay(req.user!, String(req.params.id));
       return sendSuccess(res, updated);
     } catch (err) {
       return next(err);

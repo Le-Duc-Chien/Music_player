@@ -63,6 +63,15 @@ songRouter.patch(
   songController.updateAlbum
 );
 
+// Authenticated Audio Streaming (HTTP Range 206 + 200 + 416) & Play Count (Phase 4)
+songRouter.get('/:id/stream', validateParams(uuidParamSchema), songController.stream);
+songRouter.post(
+  '/:id/play',
+  requireCsrf,
+  validateParams(uuidParamSchema),
+  songController.recordPlay
+);
+
 // Authenticated artwork endpoints (Manual > Embedded > Default)
 songRouter.get('/:id/cover', validateParams(uuidParamSchema), songController.getCover);
 songRouter.post(

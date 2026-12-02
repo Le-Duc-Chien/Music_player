@@ -29,6 +29,7 @@ export interface SafeSongDto {
   updatedAt: Date;
   hasManualCover: boolean;
   hasEmbeddedCover: boolean;
+  hasAudioFile: boolean;
   coverUrl: string | null;
 }
 
@@ -39,6 +40,7 @@ export interface SafeSongDto {
 export function serializeSong(song: Song): SafeSongDto {
   const hasManualCover = Boolean(song.manualCoverPath);
   const hasEmbeddedCover = Boolean(song.embeddedCoverPath);
+  const hasAudioFile = Boolean(song.storagePath);
   const coverUrl =
     hasManualCover || hasEmbeddedCover
       ? `/api/songs/${song.id}/cover`
@@ -69,6 +71,7 @@ export function serializeSong(song: Song): SafeSongDto {
     updatedAt: song.updatedAt,
     hasManualCover,
     hasEmbeddedCover,
+    hasAudioFile,
     coverUrl,
   };
 }

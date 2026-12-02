@@ -1,9 +1,9 @@
 # Learning Progress — My Music
 
 ## Giai đoạn hiện tại
-- **Phase:** Phase 3 — Real Music Upload + Metadata Extraction + Cloud-Ready Storage
-- **Trạng thái:** Hoàn thành Phase 1, Phase 2 & Phase 3 (`16/16` Vitest/Supertest tests PASS, `5/5` E2E upload browser checks PASS, build xanh cả `client/` và `server/`). **Phase 4 (Audio Streaming) chưa bắt đầu (đang chờ phê duyệt).**
-- **Cập nhật lần cuối:** 2026-12-01
+- **Phase:** Phase 4 — Real Audio Streaming + Spotify-Style Music Player
+- **Trạng thái:** Hoàn thành Phase 1, Phase 2, Phase 3 & Phase 4 (`20/20` Vitest/Supertest tests PASS, Browser E2E FLAC `206 Partial Content` PASS trên Desktop & Mobile `390px`, build xanh cả `client/` và `server/`). **Phase 5 chưa bắt đầu (đang chờ phê duyệt).**
+- **Cập nhật lần cuối:** 2026-12-02
 
 ---
 
@@ -39,6 +39,12 @@
   - **Database Migration:** `20261201143535_phase3_upload_metadata_artwork` (bổ sung `bitrate`, `sample_rate`, `original_album_title`, `album_artist`, `embedded_cover_path`, `manual_cover_path` — bảo toàn 100% dữ liệu Phase 2).
   - **Frontend Integration:** Kết nối `UploadPage.tsx` với `POST /api/songs/upload` qua `XMLHttpRequest` có thanh tiến trình thực cho từng file, cảnh báo trùng SHA-256 (`409`), nút thử lại khi lỗi, chặn gửi trùng, và hiển thị cover qua `/api/songs/:id/cover`.
   - **Kiểm chứng:** `16/16` Vitest/Supertest tests PASS (`api.test.ts` + `phase3.upload.test.ts`), `5/5` E2E browser upload tests PASS (`0` lỗi console), build xanh cả `client/` & `server/`.
+- **Hoàn thành Phase 4 (Real Audio Streaming + Spotify-Style Music Player):**
+  - **Backend Streaming (`GET /api/songs/:id/stream` + `httpRange.ts`):** Stream trực tiếp từ `IStorageProvider.createReadStream` (64KB chunk, không buffer RAM), hỗ trợ đầy đủ HTTP Range đơn (`bytes=0-1023`, `bytes=1024-`, `bytes=-512`), trả `206 Partial Content` / `200 OK` / `416 Range Not Satisfiable`, xác thực Auth + Ownership + `!isDeleted`, tự động `stream.destroy()` khi client ngắt kết nối.
+  - **Playback Metrics (`POST /api/songs/:id/play`):** Cập nhật `playCount` & `lastPlayedAt` chỉ 1 lần sau khi nghe vượt ngưỡng (`min(30s, 50% duration)`).
+  - **Frontend Audio Engine (`audioEngine.ts` + `queueUtils.ts` + `MusicContext.tsx`):** Dùng 1 instance `HTMLAudioElement` duy nhất tồn tại xuyên suốt điều hướng trang (Background Playback), bỏ hoàn toàn timer mô phỏng, kiểm tra tương thích định dạng bằng `canPlayType()`, xử lý lỗi autoplay/mạng có nút Thử lại & Bài tiếp.
+  - **Player & Queue Controls:** Play/Pause (`Space` shortcut), Next/Previous (`>3s` tua về đầu bài), Seek mượt theo `currentTime` thật, Volume/Mute, Playback Speed (`0.5x–1.5x`), Queue Drawer hỗ trợ Play Next, Reorder (lên/xuống), Remove, Clear Queue, Shuffle (bảo toàn bài đang phát & khôi phục thứ tự gốc khi tắt) và Repeat (`OFF`/`ONE`/`ALL`).
+  - **Kiểm chứng:** `20/20` Vitest/Supertest tests PASS (`api.test.ts` + `phase3.upload.test.ts` + `phase4.streaming.test.ts`), Browser E2E phát trực tiếp album FLAC **TIX3 (Bức Tường)** nhận HTTP `206 Partial Content` (`audio/flac`), Seek, đổi tốc độ `1.25x`, Reorder Queue, chuyển trang Settings/Admin không gián đoạn nhạc, Mobile `390x844` `0` tràn ngang, `0` lỗi console.
 
 ## 2. File đã tạo và chỉnh sửa
 - Root: `.gitignore`, `.env.example`, `README.md`

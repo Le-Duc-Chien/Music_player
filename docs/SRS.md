@@ -65,7 +65,8 @@
 - **Phase 1 (Hoàn thành):** UI Foundation + Mock Data + Responsive + Spotify-style Profile.
 - **Phase 2 (Hoàn thành):** Backend Node.js + Express + TypeScript + PostgreSQL + Prisma ORM + Auth (Argon2id, HttpOnly Cookie Session, CSRF, Rate Limit) + RBAC + CRUD Users/Albums/Songs (metadata) + Kết nối Frontend + Automated Tests (`10/10` PASS).
 - **Phase 3 (Hoàn thành):** Storage Abstraction Layer (`STORAGE_ROOT`), Upload đa file thực tế (`MP3`, `WAV`, `FLAC`, `M4A`), kiểm tra magic bytes (`file-type`), trích xuất metadata & ảnh bìa nhúng (`music-metadata`), kiểm tra trùng lặp SHA-256, quản lý ảnh bìa thủ công ưu tiên hơn ảnh nhúng, xóa mềm (`music/` → `trash/`), khôi phục & xóa vĩnh viễn an toàn + Kết nối `UploadPage.tsx` (`16/16` tests PASS, `5/5` E2E PASS).
-- **Phase 4 (Tiếp theo — chờ phê duyệt):** HTML5 Audio API & Authenticated HTTP Range Streaming (`206 Partial Content`).
+- **Phase 4 (Hoàn thành):** Authenticated HTTP Range Audio Streaming (`GET /api/songs/:id/stream` — `200`/`206`/`416`, không buffer RAM, tự động đóng stream khi ngắt kết nối), Single-instance HTML5 Audio Engine (`audioEngine.ts`), Playback Speed (`0.5x–1.5x`), Queue Management (Play Next, Reorder, Clear, Shuffle bảo toàn bài đang phát, Repeat OFF/ONE/ALL), Background Playback xuyên suốt điều hướng, và cập nhật `playCount`/`lastPlayedAt` theo ngưỡng nghe (`POST /api/songs/:id/play`) (`20/20` backend tests PASS, Browser E2E FLAC `206` PASS).
+- **Phase 5 (Tiếp theo — chờ phê duyệt):** Guest Share Links, Lịch sử nghe bền vững, Favorites bền vững & Backup Scripts.
 - **Phase 4:** HTML5 Audio API & Authenticated HTTP Range Streaming (`206 Partial Content`) cho Member & Guest Share Links.
 - **Phase 5:** Hoàn thiện UI Sharing (Guest View + tạo/thu hồi link), History bền vững & Cơ chế Backup/Restore 0 USD.
 - **Phase 6:** Docker Compose + Caddy + DuckDNS + Let's Encrypt trên Oracle Cloud Always Free & Kiểm thử toàn diện.

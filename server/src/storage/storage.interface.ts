@@ -1,3 +1,5 @@
+import type { ReadStream } from 'node:fs';
+
 export type StorageBucket =
   | 'music'
   | 'covers/embedded'
@@ -26,5 +28,10 @@ export interface IStorageProvider {
   deleteKey(relativeKey: string): Promise<boolean>;
   deleteTempFile(tempFilePath: string): Promise<void>;
   exists(relativeKey: string): Promise<boolean>;
+  getFileStat(relativeKey: string): Promise<{ size: number }>;
+  createReadStream(
+    relativeKey: string,
+    options?: { start?: number; end?: number }
+  ): ReadStream;
   readBuffer(relativeKey: string): Promise<Buffer>;
 }

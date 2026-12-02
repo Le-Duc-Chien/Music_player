@@ -5,6 +5,7 @@ import {
   Pencil,
   Trash2,
   ListPlus,
+  ListStart,
   Search,
   ArrowUpDown,
   Clock3,
@@ -32,6 +33,7 @@ export function SongsPage({ onEditSong, onDeleteSong }: SongsPageProps) {
     isPlaying,
     playSong,
     togglePlay,
+    playNext,
     addToQueue,
     openAlbum,
     getAlbumById,
@@ -336,6 +338,15 @@ export function SongsPage({ onEditSong, onDeleteSong }: SongsPageProps) {
                       }`}
                     >
                       <Heart className={`h-4 w-4 ${isLiked ? 'fill-current' : ''}`} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => playNext(song.id)}
+                      title="Phát tiếp theo"
+                      aria-label="Phát tiếp theo"
+                      className="hidden rounded-lg p-1.5 text-[#B3B3B3] transition-colors hover:bg-white/10 hover:text-white lg:inline-flex"
+                    >
+                      <ListStart className="h-4 w-4" />
                     </button>
                     <button
                       type="button"

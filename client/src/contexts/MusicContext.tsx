@@ -1,8 +1,23 @@
-import React, { createContext, useCallback, useEffect, useMemo, useState } from 'react';
-import type { Album, AudioFormat, PageId, PlaybackSettings, RepeatMode, Song } from '../types/music';
+import React, { createContext, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type {
+  Album,
+  AudioFormat,
+  PageId,
+  PlaybackRate,
+  PlaybackSettings,
+  RepeatMode,
+  Song,
+} from '../types/music';
 import { DEFAULT_USER_PREFERENCES } from '../services/mockUsers';
 import { createAlbumCoverSvg, DEFAULT_SINGLE_COVER } from '../utils/artwork';
 import { ApiError, apiRequest } from '../services/api';
+import { audioEngine } from '../services/audioEngine';
+import {
+  clearUpcomingQueue,
+  insertPlayNext,
+  reorderQueueIds,
+  shuffleQueueKeepingCurrent,
+} from '../utils/queueUtils';
 import { useToast } from './ToastContext';
 import { useAuth } from './AuthContext';
 
@@ -30,6 +45,7 @@ export interface ServerSongDto {
   coverUrl?: string | null;
   hasManualCover?: boolean;
   hasEmbeddedCover?: boolean;
+  hasAudioFile?: boolean;
   playCount: number;
   lastPlayedAt: string | null;
   isDeleted: boolean;
@@ -81,6 +97,7 @@ function mapServerSong(dto: ServerSongDto, albumMap: Map<string, Album>): Song {
     playCount: dto.playCount,
     isDeleted: dto.isDeleted,
     deletedAt: dto.deletedAt,
+    hasAudioFile: Boolean(dto.hasAudioFile),
   };
 }
 
@@ -131,14 +148,18 @@ export interface MusicContextValue {
   permanentlyDeleteSong: (songId: string) => Promise<void>;
   emptyTrash: () => Promise<void>;
 
-  // Player State (Simulated in Phase 2; real streaming in Phase 4)
+  // Real HTML5 Audio Player State (Phase 4)
   currentSong: Song | null;
   isPlaying: boolean;
+  isBuffering: boolean;
+  playbackError: string | null;
   currentTime: number;
+  audioDuration: number;
   volume: number;
   isMuted: boolean;
   isShuffle: boolean;
   repeatMode: RepeatMode;
+  playbackRate: PlaybackRate;
   queue: Song[];
   isQueueOpen: boolean;
   setIsQueueOpen: (open: boolean) => void;
@@ -147,6 +168,7 @@ export interface MusicContextValue {
   playSong: (songId: string, customQueueIds?: string[]) => void;
   playAlbum: (albumId: string, shuffle?: boolean) => void;
   togglePlay: () => void;
+  retryPlayback: () => void;
   nextTrack: () => void;
   prevTrack: () => void;
   seekTo: (seconds: number) => void;
@@ -154,8 +176,12 @@ export interface MusicContextValue {
   toggleMute: () => void;
   toggleShuffle: () => void;
   cycleRepeat: () => void;
+  setPlaybackRate: (rate: PlaybackRate) => void;
+  playNext: (songId: string) => void;
   addToQueue: (songId: string) => void;
   removeFromQueue: (songId: string) => void;
+  reorderQueue: (fromIndex: number, toIndex: number) => void;
+  clearQueue: () => void;
 
   // Per-user Playback Settings
   playbackSettings: PlaybackSettings;
@@ -189,24 +215,59 @@ export function MusicProvider({ children }: { children: React.ReactNode }) {
     [allSongs]
   );
 
-  // Player (Simulated)
+  // Real HTML5 Audio Player & Queue State
   const [currentSongId, setCurrentSongId] = useState<string | null>(null);
+  const [originalQueueIds, setOriginalQueueIds] = useState<string[]>([]);
   const [queueIds, setQueueIds] = useState<string[]>([]);
   const [isPlaying, setIsPlaying] = useState(false);
+  const [isBuffering, setIsBuffering] = useState(false);
+  const [playbackError, setPlaybackError] = useState<string | null>(null);
   const [currentTime, setCurrentTime] = useState(0);
-  const [volume, setVolumeState] = useState(0.75);
+  const [audioDuration, setAudioDuration] = useState(0);
+  const [volume, setVolumeState] = useState(0.8);
   const [isMuted, setIsMuted] = useState(false);
   const [isShuffle, setIsShuffle] = useState(false);
   const [repeatMode, setRepeatMode] = useState<RepeatMode>('off');
+  const [playbackRate, setPlaybackRateState] = useState<PlaybackRate>(1);
   const [isQueueOpen, setIsQueueOpen] = useState(false);
   const [isMobilePlayerOpen, setIsMobilePlayerOpen] = useState(false);
 
+  // Track whether playCount has been recorded for the current playback session of a song
+  const playRecordedForSongRef = useRef<string | null>(null);
+  const songsRef = useRef<Song[]>(songs);
+  const currentSongRef = useRef<Song | null>(null);
+  const repeatModeRef = useRef<RepeatMode>(repeatMode);
+  const nextTrackRef = useRef<() => void>(() => {});
+
+  const currentSong = useMemo(
+    () => songs.find((s) => s.id === currentSongId) ?? null,
+    [songs, currentSongId]
+  );
+
+  useEffect(() => {
+    songsRef.current = songs;
+    currentSongRef.current = currentSong;
+    repeatModeRef.current = repeatMode;
+  }, [songs, currentSong, repeatMode]);
+
+  const queue = useMemo(() => {
+    const map = new Map(songs.map((s) => [s.id, s]));
+    return queueIds.map((id) => map.get(id)).filter((s): s is Song => Boolean(s));
+  }, [songs, queueIds]);
+
   const loadLibrary = useCallback(async () => {
     if (!isAuthenticated) {
+      audioEngine.stop();
       setAlbums([]);
       setAllSongs([]);
+      setOriginalQueueIds([]);
       setQueueIds([]);
       setCurrentSongId(null);
+      setIsPlaying(false);
+      setIsBuffering(false);
+      setPlaybackError(null);
+      setCurrentTime(0);
+      setAudioDuration(0);
       return;
     }
 
@@ -226,9 +287,16 @@ export function MusicProvider({ children }: { children: React.ReactNode }) {
       setAlbums(mappedAlbums);
       setAllSongs(mappedSongs);
 
-      const visibleIds = mappedSongs.filter((s) => !s.isDeleted).map((s) => s.id);
+      const visibleSongs = mappedSongs.filter((s) => !s.isDeleted);
+      const visibleIds = visibleSongs.map((s) => s.id);
+      setOriginalQueueIds(visibleIds);
       setQueueIds(visibleIds);
-      setCurrentSongId((prev) => (prev && visibleIds.includes(prev) ? prev : visibleIds[0] ?? null));
+
+      // Default select first playable song (with real audio file) if available
+      const firstPlayable = visibleSongs.find((s) => s.hasAudioFile) ?? visibleSongs[0] ?? null;
+      setCurrentSongId((prev) =>
+        prev && visibleIds.includes(prev) ? prev : firstPlayable?.id ?? null
+      );
     } catch (err) {
       showToast({
         type: 'error',
@@ -242,16 +310,211 @@ export function MusicProvider({ children }: { children: React.ReactNode }) {
 
   // Reload library whenever authenticated user changes
   useEffect(() => {
+    audioEngine.stop();
     setIsPlaying(false);
+    setIsBuffering(false);
+    setPlaybackError(null);
     setActivePage('home');
     setSelectedAlbumId(null);
     setGlobalSearchQuery('');
     setIsQueueOpen(false);
     setIsMobilePlayerOpen(false);
     setCurrentTime(0);
+    setAudioDuration(0);
     setLikedSongIds([]);
+    playRecordedForSongRef.current = null;
     void loadLibrary();
   }, [userId, isAuthenticated, loadLibrary]);
+
+  // Sync audio element volume, mute, playbackRate
+  useEffect(() => {
+    audioEngine.setVolume(volume);
+  }, [volume]);
+
+  useEffect(() => {
+    audioEngine.setMuted(isMuted);
+  }, [isMuted]);
+
+  useEffect(() => {
+    audioEngine.setPlaybackRate(playbackRate);
+  }, [playbackRate]);
+
+  // Helper to start real HTML5 Audio playback for a given Song
+  const startAudioForSong = useCallback(
+    async (song: Song) => {
+      setPlaybackError(null);
+      playRecordedForSongRef.current = null;
+
+      if (!song.hasAudioFile) {
+        audioEngine.stop();
+        setIsPlaying(false);
+        setIsBuffering(false);
+        setCurrentTime(0);
+        setAudioDuration(song.duration);
+        const msg =
+          'Bài hát mẫu này chưa có file âm thanh vật lý. Hãy chọn bài đã tải lên (ví dụ album TIX3) hoặc tải nhạc lên ở mục Tải nhạc.';
+        setPlaybackError(msg);
+        showToast({ type: 'warning', title: 'Chưa có file âm thanh', message: msg });
+        return;
+      }
+
+      const support = audioEngine.canPlayFormat(song.format);
+      if (support === '') {
+        audioEngine.stop();
+        setIsPlaying(false);
+        setIsBuffering(false);
+        const msg = `Trình duyệt hiện tại không hỗ trợ giải mã định dạng ${song.format}.`;
+        setPlaybackError(msg);
+        showToast({ type: 'error', title: 'Định dạng không hỗ trợ', message: msg });
+        return;
+      }
+
+      const streamUrl = `/api/songs/${song.id}/stream`;
+      setIsBuffering(true);
+      setCurrentTime(0);
+      setAudioDuration(song.duration);
+      audioEngine.loadSource(streamUrl);
+      audioEngine.setVolume(volume);
+      audioEngine.setMuted(isMuted);
+      audioEngine.setPlaybackRate(playbackRate);
+
+      try {
+        await audioEngine.play();
+        // Only mark playing AFTER play() promise resolves
+        setIsPlaying(true);
+        setIsBuffering(false);
+      } catch (err: unknown) {
+        setIsPlaying(false);
+        setIsBuffering(false);
+        const errName = (err as { name?: string })?.name;
+        if (errName === 'NotAllowedError') {
+          const msg = 'Trình duyệt chặn tự động phát. Hãy nhấn nút Phát để tiếp tục.';
+          setPlaybackError(msg);
+          showToast({ type: 'warning', title: 'Cần thao tác để phát', message: msg });
+        } else if (errName === 'AbortError') {
+          // User skipped rapidly during load — ignore gracefully
+        } else {
+          const msg = 'Không thể phát bài hát này. Kiểm tra kết nối mạng hoặc thử bài khác.';
+          setPlaybackError(msg);
+        }
+      }
+    },
+    [isMuted, playbackRate, showToast, volume]
+  );
+
+  // Record playCount once playback crosses threshold (30s or 50% of short track)
+  const maybeRecordPlayThreshold = useCallback((song: Song, elapsed: number, totalDur: number) => {
+    if (playRecordedForSongRef.current === song.id) return;
+    const effectiveDur = totalDur > 0 ? totalDur : song.duration;
+    const threshold = effectiveDur > 0 ? Math.min(30, Math.max(3, Math.floor(effectiveDur * 0.5))) : 30;
+    if (elapsed >= threshold) {
+      playRecordedForSongRef.current = song.id;
+      void apiRequest<ServerSongDto>(`/songs/${song.id}/play`, { method: 'POST' })
+        .then((updated) => {
+          setAllSongs((prev) =>
+            prev.map((s) =>
+              s.id === song.id
+                ? {
+                    ...s,
+                    playCount: updated.playCount,
+                    lastPlayedAt: updated.lastPlayedAt ?? s.lastPlayedAt,
+                  }
+                : s
+            )
+          );
+        })
+        .catch(() => {
+          // Non-fatal metric error
+        });
+    }
+  }, []);
+
+  // Bind single shared HTMLAudioElement lifecycle events ONCE
+  useEffect(() => {
+    const el = audioEngine.getElement();
+
+    const onTimeUpdate = () => {
+      const t = el.currentTime || 0;
+      setCurrentTime(t);
+      const activeSong = currentSongRef.current;
+      if (activeSong && !el.paused) {
+        const dur = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : activeSong.duration;
+        maybeRecordPlayThreshold(activeSong, t, dur);
+      }
+    };
+
+    const onLoadedMetadata = () => {
+      if (Number.isFinite(el.duration) && el.duration > 0) {
+        setAudioDuration(el.duration);
+      }
+    };
+
+    const onPlay = () => {
+      setIsPlaying(true);
+      setPlaybackError(null);
+    };
+
+    const onPause = () => {
+      setIsPlaying(false);
+    };
+
+    const onWaiting = () => {
+      setIsBuffering(true);
+    };
+
+    const onCanPlay = () => {
+      setIsBuffering(false);
+    };
+
+    const onEnded = () => {
+      setIsPlaying(false);
+      if (repeatModeRef.current === 'one') {
+        audioEngine.seek(0);
+        void audioEngine.play().catch(() => {});
+        return;
+      }
+      nextTrackRef.current();
+    };
+
+    const onError = () => {
+      // Ignore error fired when stopping/clearing src intentionally
+      if (!audioEngine.getCurrentSrc()) return;
+      setIsPlaying(false);
+      setIsBuffering(false);
+      const code = el.error?.code;
+      const msg =
+        code === MediaError.MEDIA_ERR_DECODE
+          ? 'File âm thanh bị lỗi hoặc trình duyệt không giải mã được.'
+          : code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED
+            ? 'Không thể tải luồng âm thanh (file không tồn tại, phiên hết hạn hoặc định dạng không hỗ trợ).'
+            : 'Mất kết nối khi phát nhạc. Vui lòng thử lại.';
+      setPlaybackError(msg);
+    };
+
+    el.addEventListener('timeupdate', onTimeUpdate);
+    el.addEventListener('loadedmetadata', onLoadedMetadata);
+    el.addEventListener('durationchange', onLoadedMetadata);
+    el.addEventListener('play', onPlay);
+    el.addEventListener('pause', onPause);
+    el.addEventListener('waiting', onWaiting);
+    el.addEventListener('canplay', onCanPlay);
+    el.addEventListener('playing', onCanPlay);
+    el.addEventListener('ended', onEnded);
+    el.addEventListener('error', onError);
+
+    return () => {
+      el.removeEventListener('timeupdate', onTimeUpdate);
+      el.removeEventListener('loadedmetadata', onLoadedMetadata);
+      el.removeEventListener('durationchange', onLoadedMetadata);
+      el.removeEventListener('play', onPlay);
+      el.removeEventListener('pause', onPause);
+      el.removeEventListener('waiting', onWaiting);
+      el.removeEventListener('canplay', onCanPlay);
+      el.removeEventListener('playing', onCanPlay);
+      el.removeEventListener('ended', onEnded);
+      el.removeEventListener('error', onError);
+    };
+  }, [maybeRecordPlayThreshold]);
 
   const playbackSettings: PlaybackSettings =
     currentUser?.preferences.playbackSettings ?? DEFAULT_USER_PREFERENCES.playbackSettings;
@@ -340,11 +603,6 @@ export function MusicProvider({ children }: { children: React.ReactNode }) {
         });
         const mapped = mapServerAlbum(updated, 0);
         setAlbums((prev) => prev.map((a) => (a.id === albumId ? mapped : a)));
-        if (input.coverUrl) {
-          setAllSongs((prev) =>
-            prev.map((s) => (s.albumId === albumId ? { ...s, coverUrl: mapped.coverUrl } : s))
-          );
-        }
         showToast({
           type: 'success',
           title: 'Đã cập nhật album',
@@ -425,7 +683,7 @@ export function MusicProvider({ children }: { children: React.ReactNode }) {
   const moveSongToAlbum = useCallback(
     async (songId: string, albumId: string | null) => {
       try {
-        const updated = await apiRequest<ServerSongDto>(`/songs/${songId}`, {
+        const updated = await apiRequest<ServerSongDto>(`/songs/${songId}/album`, {
           method: 'PATCH',
           body: { albumId },
         });
@@ -459,8 +717,10 @@ export function MusicProvider({ children }: { children: React.ReactNode }) {
         setAllSongs((prev) =>
           prev.map((s) => (s.id === songId ? { ...s, isDeleted: true, deletedAt: now } : s))
         );
+        setOriginalQueueIds((prev) => prev.filter((id) => id !== songId));
         setQueueIds((prev) => prev.filter((id) => id !== songId));
         if (currentSongId === songId) {
+          audioEngine.stop();
           setIsPlaying(false);
           setCurrentTime(0);
           setCurrentSongId(null);
@@ -490,10 +750,7 @@ export function MusicProvider({ children }: { children: React.ReactNode }) {
         const albumMap = new Map(albums.map((a) => [a.id, a]));
         const mapped = mapServerSong(restored, albumMap);
         setAllSongs((prev) => prev.map((s) => (s.id === songId ? mapped : s)));
-        showToast({
-          type: 'success',
-          title: `Đã khôi phục "${mapped.title}"`,
-        });
+        showToast({ type: 'success', title: `Đã khôi phục "${mapped.title}"` });
       } catch (err) {
         showToast({
           type: 'error',
@@ -517,8 +774,10 @@ export function MusicProvider({ children }: { children: React.ReactNode }) {
         const target = allSongs.find((s) => s.id === songId);
         await apiRequest(`/songs/${songId}?permanent=true`, { method: 'DELETE' });
         setAllSongs((prev) => prev.filter((s) => s.id !== songId));
+        setOriginalQueueIds((prev) => prev.filter((id) => id !== songId));
         setQueueIds((prev) => prev.filter((id) => id !== songId));
         if (currentSongId === songId) {
+          audioEngine.stop();
           setIsPlaying(false);
           setCurrentTime(0);
           setCurrentSongId(null);
@@ -526,7 +785,7 @@ export function MusicProvider({ children }: { children: React.ReactNode }) {
         showToast({
           type: 'warning',
           title: `Đã xóa vĩnh viễn "${target?.title ?? 'bài hát'}"`,
-          message: 'Bản ghi đã bị xóa khỏi PostgreSQL.',
+          message: 'Bản ghi và file vật lý đã bị xóa hoàn toàn.',
         });
       } catch (err) {
         showToast({
@@ -550,70 +809,41 @@ export function MusicProvider({ children }: { children: React.ReactNode }) {
       const albumMap = new Map(albums.map((a) => [a.id, a]));
       const mapped = mapServerSong(dto, albumMap);
       setAllSongs((prev) => [mapped, ...prev.filter((s) => s.id !== mapped.id)]);
+      setOriginalQueueIds((prev) => [mapped.id, ...prev.filter((id) => id !== mapped.id)]);
       setQueueIds((prev) => [mapped.id, ...prev.filter((id) => id !== mapped.id)]);
     },
     [albums]
   );
 
-  // Phase 2 fallback helper (kept for compatibility)
-  const addMockSongsToSession = useCallback(
-    async (newSongs: Song[]) => {
-      const albumMap = new Map(albums.map((a) => [a.id, a]));
-      const createdList: Song[] = [];
-      for (const s of newSongs) {
-        try {
-          const created = await apiRequest<ServerSongDto>('/songs', {
-            method: 'POST',
-            body: {
-              title: s.title,
-              artist: s.artist,
-              albumId: s.albumId,
-              duration: s.duration,
-              format: s.format,
-              fileName: s.fileName,
-              fileSize: s.fileSize,
-              coverPath: s.coverUrl,
-            },
-          });
-          createdList.push(mapServerSong(created, albumMap));
-        } catch {
-          // Skip individual failures
-        }
-      }
-      if (createdList.length > 0) {
-        setAllSongs((prev) => [...createdList, ...prev]);
-        setQueueIds((prev) => [...createdList.map((s) => s.id), ...prev]);
-      }
-    },
-    [albums]
-  );
+  const addMockSongsToSession = useCallback(async (_newSongs: Song[]) => {
+    // Deprecated Phase 1 helper kept for interface compatibility
+  }, []);
 
-  const currentSong = useMemo(
-    () => songs.find((s) => s.id === currentSongId) ?? null,
-    [songs, currentSongId]
-  );
-
-  const queue = useMemo(() => {
-    const map = new Map(songs.map((s) => [s.id, s]));
-    return queueIds.map((id) => map.get(id)).filter((s): s is Song => Boolean(s));
-  }, [songs, queueIds]);
-
+  // Playback Actions
   const playSong = useCallback(
     (songId: string, customQueueIds?: string[]) => {
+      const target = songs.find((s) => s.id === songId);
+      if (!target) return;
+
       if (customQueueIds && customQueueIds.length > 0) {
-        setQueueIds(customQueueIds);
+        setOriginalQueueIds(customQueueIds);
+        setQueueIds(
+          isShuffle ? shuffleQueueKeepingCurrent(customQueueIds, songId) : customQueueIds
+        );
       } else if (!queueIds.includes(songId)) {
+        setOriginalQueueIds((prev) => [songId, ...prev]);
         setQueueIds((prev) => [songId, ...prev]);
       }
-      if (currentSongId === songId) {
-        setIsPlaying(true);
+
+      if (currentSongId === songId && audioEngine.getCurrentSrc() === `/api/songs/${songId}/stream`) {
+        void audioEngine.play().catch(() => {});
         return;
       }
+
       setCurrentSongId(songId);
-      setCurrentTime(0);
-      setIsPlaying(true);
+      void startAudioForSong(target);
     },
-    [currentSongId, queueIds]
+    [currentSongId, isShuffle, queueIds, songs, startAudioForSong]
   );
 
   const playAlbum = useCallback(
@@ -628,80 +858,103 @@ export function MusicProvider({ children }: { children: React.ReactNode }) {
         return;
       }
       const ids = albumSongs.map((s) => s.id);
-      const ordered = shuffle ? [...ids].sort(() => Math.random() - 0.5) : ids;
+      setOriginalQueueIds(ids);
       setIsShuffle(shuffle);
+      const ordered = shuffle ? shuffleQueueKeepingCurrent(ids, null) : ids;
       setQueueIds(ordered);
-      setCurrentSongId(ordered[0]);
-      setCurrentTime(0);
-      setIsPlaying(true);
+      const firstSong = albumSongs.find((s) => s.id === ordered[0]) ?? albumSongs[0];
+      setCurrentSongId(firstSong.id);
+      void startAudioForSong(firstSong);
     },
-    [showToast, songs]
+    [showToast, songs, startAudioForSong]
   );
 
   const togglePlay = useCallback(() => {
-    if (!currentSong && songs.length > 0) {
-      playSong(songs[0].id);
+    if (!currentSong) {
+      const first = songs.find((s) => s.hasAudioFile) ?? songs[0];
+      if (first) playSong(first.id);
       return;
     }
-    setIsPlaying((prev) => !prev);
-  }, [currentSong, playSong, songs]);
+
+    const expectedSrc = `/api/songs/${currentSong.id}/stream`;
+    if (audioEngine.getCurrentSrc() !== expectedSrc) {
+      void startAudioForSong(currentSong);
+      return;
+    }
+
+    if (isPlaying) {
+      audioEngine.pause();
+    } else {
+      setPlaybackError(null);
+      void audioEngine.play().catch((err: unknown) => {
+        const msg =
+          (err as { name?: string })?.name === 'NotAllowedError'
+            ? 'Trình duyệt chặn phát tự động. Vui lòng nhấn lại.'
+            : 'Không thể tiếp tục phát nhạc.';
+        setPlaybackError(msg);
+      });
+    }
+  }, [currentSong, isPlaying, playSong, songs, startAudioForSong]);
+
+  const retryPlayback = useCallback(() => {
+    if (!currentSong) return;
+    audioEngine.stop();
+    void startAudioForSong(currentSong);
+  }, [currentSong, startAudioForSong]);
 
   const nextTrack = useCallback(() => {
     if (queue.length === 0) return;
     const idx = queue.findIndex((s) => s.id === currentSongId);
-    if (isShuffle && queue.length > 1) {
-      let randIdx = Math.floor(Math.random() * queue.length);
-      if (randIdx === idx) {
-        randIdx = (idx + 1) % queue.length;
-      }
-      const next = queue[randIdx];
-      setCurrentSongId(next.id);
-      setCurrentTime(0);
-      setIsPlaying(true);
-      return;
-    }
 
     if (idx === -1 || idx + 1 >= queue.length) {
-      if (repeatMode === 'all' || playbackSettings.autoPlay) {
+      if (repeatMode === 'all') {
         const first = queue[0];
         setCurrentSongId(first.id);
-        setCurrentTime(0);
-        setIsPlaying(true);
+        void startAudioForSong(first);
       } else {
+        audioEngine.pause();
         setIsPlaying(false);
-        setCurrentTime(0);
       }
       return;
     }
 
     const next = queue[idx + 1];
     setCurrentSongId(next.id);
-    setCurrentTime(0);
-    setIsPlaying(true);
-  }, [currentSongId, isShuffle, playbackSettings.autoPlay, queue, repeatMode]);
+    void startAudioForSong(next);
+  }, [currentSongId, queue, repeatMode, startAudioForSong]);
+
+  useEffect(() => {
+    nextTrackRef.current = nextTrack;
+  }, [nextTrack]);
 
   const prevTrack = useCallback(() => {
     if (queue.length === 0) return;
     if (currentTime > 3) {
+      audioEngine.seek(0);
       setCurrentTime(0);
       return;
     }
     const idx = queue.findIndex((s) => s.id === currentSongId);
-    const prevIdx = idx <= 0 ? queue.length - 1 : idx - 1;
-    const prevSong = queue[prevIdx];
+    if (idx <= 0) {
+      if (repeatMode === 'all' && queue.length > 1) {
+        const last = queue[queue.length - 1];
+        setCurrentSongId(last.id);
+        void startAudioForSong(last);
+      } else {
+        audioEngine.seek(0);
+        setCurrentTime(0);
+      }
+      return;
+    }
+    const prevSong = queue[idx - 1];
     setCurrentSongId(prevSong.id);
-    setCurrentTime(0);
-    setIsPlaying(true);
-  }, [currentSongId, currentTime, queue]);
+    void startAudioForSong(prevSong);
+  }, [currentSongId, currentTime, queue, repeatMode, startAudioForSong]);
 
-  const seekTo = useCallback(
-    (seconds: number) => {
-      if (!currentSong) return;
-      const clamped = Math.max(0, Math.min(seconds, currentSong.duration));
-      setCurrentTime(clamped);
-    },
-    [currentSong]
-  );
+  const seekTo = useCallback((seconds: number) => {
+    audioEngine.seek(seconds);
+    setCurrentTime(seconds);
+  }, []);
 
   const setVolume = useCallback((vol: number) => {
     const clamped = Math.max(0, Math.min(1, vol));
@@ -710,15 +963,48 @@ export function MusicProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const toggleMute = useCallback(() => setIsMuted((prev) => !prev), []);
-  const toggleShuffle = useCallback(() => setIsShuffle((prev) => !prev), []);
+
+  const toggleShuffle = useCallback(() => {
+    setIsShuffle((prev) => {
+      const next = !prev;
+      if (next) {
+        setQueueIds((curr) => shuffleQueueKeepingCurrent(curr, currentSongId));
+      } else {
+        // Restore original queue order without interrupting current song
+        setQueueIds((curr) => (originalQueueIds.length > 0 ? originalQueueIds : curr));
+      }
+      return next;
+    });
+  }, [currentSongId, originalQueueIds]);
+
   const cycleRepeat = useCallback(() => {
     setRepeatMode((prev) => (prev === 'off' ? 'all' : prev === 'all' ? 'one' : 'off'));
   }, []);
+
+  const setPlaybackRate = useCallback((rate: PlaybackRate) => {
+    setPlaybackRateState(rate);
+  }, []);
+
+  // Queue Management
+  const playNext = useCallback(
+    (songId: string) => {
+      const target = songs.find((s) => s.id === songId);
+      setQueueIds((prev) => insertPlayNext(prev, currentSongId, songId));
+      setOriginalQueueIds((prev) => insertPlayNext(prev, currentSongId, songId));
+      showToast({
+        type: 'info',
+        title: 'Sẽ phát tiếp theo',
+        message: target ? `${target.title} — ${target.artist}` : undefined,
+      });
+    },
+    [currentSongId, showToast, songs]
+  );
 
   const addToQueue = useCallback(
     (songId: string) => {
       const target = songs.find((s) => s.id === songId);
       setQueueIds((prev) => (prev.includes(songId) ? prev : [...prev, songId]));
+      setOriginalQueueIds((prev) => (prev.includes(songId) ? prev : [...prev, songId]));
       showToast({
         type: 'info',
         title: 'Đã thêm vào hàng đợi',
@@ -730,23 +1016,18 @@ export function MusicProvider({ children }: { children: React.ReactNode }) {
 
   const removeFromQueue = useCallback((songId: string) => {
     setQueueIds((prev) => prev.filter((id) => id !== songId));
+    setOriginalQueueIds((prev) => prev.filter((id) => id !== songId));
   }, []);
 
-  // Simulated playback timer (real HTML5 Audio streaming in Phase 4)
-  useEffect(() => {
-    if (!isPlaying || !currentSong) return;
-    const timer = window.setInterval(() => {
-      setCurrentTime((prev) => {
-        if (prev + 1 >= currentSong.duration) {
-          if (repeatMode === 'one') return 0;
-          window.setTimeout(() => nextTrack(), 0);
-          return currentSong.duration;
-        }
-        return prev + 1;
-      });
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, [currentSong, isPlaying, nextTrack, repeatMode]);
+  const reorderQueue = useCallback((fromIndex: number, toIndex: number) => {
+    setQueueIds((prev) => reorderQueueIds(prev, fromIndex, toIndex));
+  }, []);
+
+  const clearQueue = useCallback(() => {
+    setQueueIds((prev) => clearUpcomingQueue(prev, currentSongId));
+    setOriginalQueueIds((prev) => clearUpcomingQueue(prev, currentSongId));
+    showToast({ type: 'info', title: 'Đã xóa các bài sắp phát trong hàng đợi' });
+  }, [currentSongId, showToast]);
 
   const value: MusicContextValue = {
     activePage,
@@ -778,11 +1059,15 @@ export function MusicProvider({ children }: { children: React.ReactNode }) {
     emptyTrash,
     currentSong,
     isPlaying,
+    isBuffering,
+    playbackError,
     currentTime,
+    audioDuration,
     volume,
     isMuted,
     isShuffle,
     repeatMode,
+    playbackRate,
     queue,
     isQueueOpen,
     setIsQueueOpen,
@@ -791,6 +1076,7 @@ export function MusicProvider({ children }: { children: React.ReactNode }) {
     playSong,
     playAlbum,
     togglePlay,
+    retryPlayback,
     nextTrack,
     prevTrack,
     seekTo,
@@ -798,8 +1084,12 @@ export function MusicProvider({ children }: { children: React.ReactNode }) {
     toggleMute,
     toggleShuffle,
     cycleRepeat,
+    setPlaybackRate,
+    playNext,
     addToQueue,
     removeFromQueue,
+    reorderQueue,
+    clearQueue,
     playbackSettings,
     updatePlaybackSettings,
   };

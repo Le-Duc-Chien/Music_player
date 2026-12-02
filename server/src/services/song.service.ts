@@ -24,6 +24,13 @@ const EXT_TO_MIME: Record<string, string> = {
   webp: 'image/webp',
 };
 
+const FORMAT_TO_AUDIO_MIME: Record<AudioFormat, string> = {
+  MP3: 'audio/mpeg',
+  WAV: 'audio/wav',
+  FLAC: 'audio/flac',
+  M4A: 'audio/mp4',
+};
+
 export const songService = {
   async list(
     actor: SafeUser,
@@ -160,6 +167,59 @@ export const songService = {
 
   async updateAlbumAssignment(actor: SafeUser, songId: string, albumId: string | null) {
     return this.update(actor, songId, { albumId });
+  },
+
+  async getStreamInfo(
+    actor: SafeUser,
+    songId: string
+  ): Promise<{ storageKey: string; size: number; contentType: string }> {
+    const song = await prisma.song.findUnique({ where: { id: songId } });
+    if (!song) {
+      throw new NotFoundError('Không tìm thấy bài hát.');
+    }
+    if (song.isDeleted) {
+      throw new NotFoundError('Bài hát đã bị ẩn hoặc xóa và không thể phát.');
+    }
+    if (actor.role !== UserRole.ADMIN && song.ownerId !== actor.id) {
+      throw new ForbiddenError('Bạn không có quyền phát bài hát này.');
+    }
+    if (!song.storagePath) {
+      throw new NotFoundError('Bài hát này chưa có file âm thanh vật lý trên bộ nhớ.');
+    }
+
+    const storage = getStorage();
+    const exists = await storage.exists(song.storagePath);
+    if (!exists) {
+      throw new NotFoundError('File âm thanh không tồn tại trên bộ nhớ.');
+    }
+
+    const { size } = await storage.getFileStat(song.storagePath);
+    const contentType = FORMAT_TO_AUDIO_MIME[song.format] ?? 'application/octet-stream';
+
+    return {
+      storageKey: song.storagePath,
+      size,
+      contentType,
+    };
+  },
+
+  async recordPlay(actor: SafeUser, songId: string) {
+    const song = await prisma.song.findUnique({ where: { id: songId } });
+    if (!song || song.isDeleted) {
+      throw new NotFoundError('Không tìm thấy bài hát.');
+    }
+    if (actor.role !== UserRole.ADMIN && song.ownerId !== actor.id) {
+      throw new ForbiddenError('Bạn không có quyền cập nhật lượt phát bài hát này.');
+    }
+
+    const updated = await prisma.song.update({
+      where: { id: songId },
+      data: {
+        playCount: { increment: 1 },
+        lastPlayedAt: new Date(),
+      },
+    });
+    return serializeSong(updated);
   },
 
   async getCover(actor: SafeUser, songId: string): Promise<{ buffer: Buffer; mime: string }> {

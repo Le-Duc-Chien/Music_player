@@ -1,8 +1,8 @@
 # API Specification — My Music (Cloud REST API)
 
 > **Trạng thái:**
-> - **Đã triển khai (Phase 2 & Phase 3):** `/api/health`, `/api/auth/*`, `/api/users/*`, `/api/albums/*` (gồm `GET /api/albums/:id/songs`), `/api/songs/*` (gồm `POST /api/songs/upload`, `POST /api/songs/upload/batch`, `PATCH /api/songs/:id/album`, `GET/POST/DELETE /api/songs/:id/cover`, `POST /api/songs/:id/restore`). Xem Postman collection tại [postman_collection.json](file:///D:/Music_player/docs/postman_collection.json).
-> - **Kế hoạch (Phase 4–5 — Chưa triển khai):** `/api/stream/*` (HTTP Range `206`), `/api/shares/*`, `/api/public/share/*`, `/api/admin/system`.
+> - **Đã triển khai (Phase 2, Phase 3 & Phase 4):** `/api/health`, `/api/auth/*`, `/api/users/*`, `/api/albums/*` (`GET /api/albums/:id/songs`), `/api/songs/*` (`POST /api/songs/upload`, `POST /api/songs/upload/batch`, `PATCH /api/songs/:id/album`, `GET/POST/DELETE /api/songs/:id/cover`, `GET /api/songs/:id/stream` hỗ trợ HTTP Range `200`/`206`/`416`, `POST /api/songs/:id/play`, `POST /api/songs/:id/restore`). Xem Postman collection tại [postman_collection.json](file:///D:/Music_player/docs/postman_collection.json).
+> - **Kế hoạch (Phase 5–6 — Chưa triển khai):** `/api/shares/*`, `/api/public/share/*`, `/api/admin/system`.
 > **Base URL (Production Cloud):** `https://<subdomain>.duckdns.org/api` (qua Caddy reverse proxy + Let's Encrypt HTTPS).
 
 ## 1. Quy ước Bảo mật & Xác thực
