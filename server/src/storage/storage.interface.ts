@@ -1,4 +1,4 @@
-import type { ReadStream } from 'node:fs';
+import type { Readable } from 'node:stream';
 
 export type StorageBucket =
   | 'music'
@@ -12,6 +12,7 @@ export interface IStorageProvider {
   getRootDir(): string;
   getTempDir(): string;
   ensureDirectories(): Promise<void>;
+  checkHealth(): Promise<boolean>;
   resolveSafePath(relativeKey: string): string;
   moveTempToBucket(
     tempFilePath: string,
@@ -32,6 +33,6 @@ export interface IStorageProvider {
   createReadStream(
     relativeKey: string,
     options?: { start?: number; end?: number }
-  ): ReadStream;
+  ): Readable;
   readBuffer(relativeKey: string): Promise<Buffer>;
 }

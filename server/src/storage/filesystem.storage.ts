@@ -68,6 +68,15 @@ export class FilesystemStorage implements IStorageProvider {
     }
   }
 
+  async checkHealth(): Promise<boolean> {
+    try {
+      await fs.access(this.rootDir, fsSync.constants.R_OK | fsSync.constants.W_OK);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   resolveSafePath(relativeKey: string): string {
     if (!relativeKey || relativeKey.includes('\0')) {
       throw new BadRequestError('Đường dẫn lưu trữ không hợp lệ.');

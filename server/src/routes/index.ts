@@ -1,5 +1,3 @@
-import fs from 'node:fs/promises';
-import fsSync from 'node:fs';
 import { Router } from 'express';
 import { authRouter } from './auth.routes.js';
 import { userRouter } from './user.routes.js';
@@ -26,7 +24,8 @@ apiRouter.get('/health', async (_req, res) => {
   }
 
   try {
-    await fs.access(getStorage().getRootDir(), fsSync.constants.R_OK | fsSync.constants.W_OK);
+    const ok = await getStorage().checkHealth();
+    if (!ok) storageStatus = 'error';
   } catch {
     storageStatus = 'error';
   }

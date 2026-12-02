@@ -21,7 +21,22 @@ const envSchema = z.object({
     .string()
     .optional()
     .transform((v) => (v === undefined ? undefined : v === 'true')),
+  STORAGE_DRIVER: z.enum(['filesystem', 's3']).optional(),
   STORAGE_ROOT: z.string().min(1).default('./storage'),
+  S3_ENDPOINT: z.string().optional(),
+  S3_REGION: z.string().default('us-east-005'),
+  S3_BUCKET: z.string().optional(),
+  S3_ACCESS_KEY_ID: z.string().optional(),
+  S3_SECRET_ACCESS_KEY: z.string().optional(),
+  S3_FORCE_PATH_STYLE: z
+    .string()
+    .optional()
+    .transform((v) => v !== 'false'),
+  SERVE_CLIENT: z
+    .string()
+    .optional()
+    .transform((v) => v === 'true'),
+  CLIENT_DIST_DIR: z.string().default('../client/dist'),
   MAX_UPLOAD_FILE_SIZE_MB: z.coerce.number().int().min(1).max(500).default(100),
   MAX_COVER_SIZE_MB: z.coerce.number().int().min(1).max(20).default(5),
   MAX_BATCH_UPLOAD_FILES: z.coerce.number().int().min(1).max(50).default(20),
@@ -42,6 +57,13 @@ const data = parsed.data;
 const corsOrigins = data.CORS_ORIGINS.split(',')
   .map((o) => o.trim())
   .filter(Boolean);
+
+// Auto-select S3 driver if all S3 credentials are configured and STORAGE_DRIVER is not explicitly set
+const storageDriver: 'filesystem' | 's3' =
+  data.STORAGE_DRIVER ??
+  (data.S3_ENDPOINT && data.S3_BUCKET && data.S3_ACCESS_KEY_ID && data.S3_SECRET_ACCESS_KEY
+    ? 's3'
+    : 'filesystem');
 
 // Production-only hardening checks (never log secret values)
 if (data.NODE_ENV === 'production') {
@@ -75,6 +97,15 @@ if (data.NODE_ENV === 'production') {
     );
   }
 
+  if (
+    storageDriver === 's3' &&
+    (!data.S3_ENDPOINT || !data.S3_BUCKET || !data.S3_ACCESS_KEY_ID || !data.S3_SECRET_ACCESS_KEY)
+  ) {
+    prodErrors.push(
+      'STORAGE_DRIVER=s3 requires S3_ENDPOINT, S3_BUCKET, S3_ACCESS_KEY_ID, and S3_SECRET_ACCESS_KEY.'
+    );
+  }
+
   if (prodErrors.length > 0) {
     console.error('[config] Production security validation failed:');
     for (const err of prodErrors) {
@@ -86,6 +117,9 @@ if (data.NODE_ENV === 'production') {
 
 export const env = {
   ...data,
+  storageDriver,
+  s3ForcePathStyle: Boolean(data.S3_FORCE_PATH_STYLE),
+  serveClient: Boolean(data.SERVE_CLIENT),
   isProduction: data.NODE_ENV === 'production',
   isTest: data.NODE_ENV === 'test',
   cookieSecure:

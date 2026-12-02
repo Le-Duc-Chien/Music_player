@@ -1,0 +1,57 @@
+# ==============================================================================
+# My Music — Render.com Free Web Service Blueprint (0 USD, No Credit Card)
+# Pairs with:
+#   - Supabase / Neon Free PostgreSQL (DATABASE_URL)
+#   - Backblaze B2 10GB Free Private Bucket (S3_* env vars)
+# ==============================================================================
+
+services:
+  - type: web
+    name: my-music-cloud
+    runtime: node
+    plan: free
+    region: singapore
+    branch: main
+    healthCheckPath: /api/health
+    buildCommand: >-
+      cd client && npm ci && npm run build &&
+      cd ../server && npm ci && npx prisma generate && npm run build
+    startCommand: >-
+      cd server && npx prisma migrate deploy && node dist/server.js
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: SERVE_CLIENT
+        value: "true"
+      - key: CLIENT_DIST_DIR
+        value: ../client/dist
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: COOKIE_SAME_SITE
+        value: lax
+      - key: STORAGE_DRIVER
+        value: s3
+      - key: S3_FORCE_PATH_STYLE
+        value: "true"
+      - key: DATABASE_URL
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false
+      - key: S3_ENDPOINT
+        sync: false
+      - key: S3_REGION
+        sync: false
+      - key: S3_BUCKET
+        sync: false
+      - key: S3_ACCESS_KEY_ID
+        sync: false
+      - key: S3_SECRET_ACCESS_KEY
+        sync: false
+      - key: INITIAL_ADMIN_USERNAME
+        value: admin
+      - key: INITIAL_ADMIN_PASSWORD
+        sync: false
+      - key: MFA_ENCRYPTION_KEY
+        generateValue: true
+      - key: ADMIN_REQUIRE_MFA
+        value: "false"
