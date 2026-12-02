@@ -3,6 +3,9 @@ import {
   Search,
   Music,
   Disc3,
+  ListMusic,
+  Heart,
+  History,
   Upload,
   Settings,
   Plus,
@@ -27,6 +30,8 @@ export function Sidebar({ onOpenCreateAlbum }: SidebarProps) {
     openAlbum,
     albums,
     songs,
+    playlists,
+    favoriteSongs,
     deletedSongs,
   } = useMusic();
 
@@ -38,7 +43,10 @@ export function Sidebar({ onOpenCreateAlbum }: SidebarProps) {
   const libraryNav: { id: PageId; label: string; icon: typeof Music; count?: number }[] = [
     { id: 'songs', label: 'Bài hát', icon: Music, count: songs.length },
     { id: 'albums', label: 'Album', icon: Disc3, count: albums.length },
-    { id: 'upload', label: 'Tải nhạc lên', icon: Upload },
+    { id: 'playlists', label: 'Playlist', icon: ListMusic, count: playlists.length },
+    { id: 'favorites', label: 'Yêu thích', icon: Heart, count: favoriteSongs.length },
+    { id: 'history', label: 'Lịch sử nghe', icon: History },
+    ...(isAdmin ? [{ id: 'upload' as PageId, label: 'Tải nhạc lên', icon: Upload }] : []),
     { id: 'settings', label: 'Cài đặt', icon: Settings },
     ...(isAdmin
       ? [

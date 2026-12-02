@@ -28,3 +28,33 @@ export const apiRateLimiter = rateLimit({
     },
   },
 });
+
+// Dedicated rate limiter for public guest share link resolution (anti-enumeration)
+export const shareRateLimiter = rateLimit({
+  windowMs: 60 * 1000, // 1 minute
+  limit: env.isTest ? 1000 : 60,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  message: {
+    success: false,
+    error: {
+      code: 'RATE_LIMITED',
+      message: 'Quá nhiều yêu cầu tới liên kết chia sẻ. Vui lòng thử lại sau 1 phút.',
+    },
+  },
+});
+
+// Dedicated rate limiter for public guest audio streaming & cover fetches (allows Range seeking)
+export const shareMediaRateLimiter = rateLimit({
+  windowMs: 60 * 1000, // 1 minute
+  limit: env.isTest ? 2000 : 180,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  message: {
+    success: false,
+    error: {
+      code: 'RATE_LIMITED',
+      message: 'Quá nhiều yêu cầu phát nhạc chia sẻ. Vui lòng chậm lại.',
+    },
+  },
+});

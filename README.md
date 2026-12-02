@@ -3,8 +3,8 @@
 Website nghe nhạc cá nhân & nhóm nhỏ vận hành **100% trên Cloud** (mục tiêu chi phí **0 USD/tháng**, Strict Free-Tier), giao diện Dark Mode lấy cảm hứng từ Spotify.
 
 > **Trạng thái hiện tại:**
-> - **Đã hoàn thành:** **Phase 1 (UI Foundation)**, **Phase 2 (Backend Express + PostgreSQL + Prisma + Auth/RBAC)**, **Phase 3 (Real Upload + Metadata + Artwork + SHA-256 + Cloud-Ready Storage)** & **Phase 4 (Authenticated HTTP Range 206 Audio Streaming + Real HTML5 Music Player + Queue Management)**.
-> - **Chưa triển khai (Chờ phê duyệt):** Phase 5 (Guest Share Links, Persistent Favorites/History & Backup Scripts), Phase 6 (Docker Compose + Caddy + DuckDNS + Let's Encrypt trên Oracle Cloud Always Free).
+> - **Đã hoàn thành:** **Phase 1 (UI Foundation)**, **Phase 2 (Backend Express + PostgreSQL + Prisma + Auth/RBAC)**, **Phase 3 (Real Upload + Metadata + Artwork + SHA-256 + Cloud-Ready Storage)**, **Phase 4 (Authenticated HTTP Range 206 Audio Streaming + Real HTML5 Music Player + Queue Management)** & **Phase 5 (Playlists, Persistent Favorites, Listening History & Music Sharing + Shared Library / Admin-Only Upload)**.
+> - **Chưa triển khai (Chờ phê duyệt):** Phase 6 (Docker Compose + Caddy + DuckDNS + Let's Encrypt trên Oracle Cloud Always Free & Backup Scripts).
 
 ## Tính năng đã hoàn thành (Phase 1 — Mock UI)
 
@@ -75,4 +75,10 @@ cd server && npm test && npm run build
 cd client && npm run build
 ```
 
-Tài liệu Postman collection cho Phase 2 nằm tại [docs/postman_collection.json](file:///D:/Music_player/docs/postman_collection.json).
+Tài liệu Postman collection cho Phase 2 nằm tại [docs/postman_collection.json](docs/postman_collection.json).
+
+## Triển khai Production (Oracle Cloud Always Free — 0 USD/tháng)
+
+- Hướng dẫn triển khai Docker Compose + Caddy + DuckDNS + Let's Encrypt: [DEPLOYMENT.md](DEPLOYMENT.md) & [docs/DEPLOYMENT_GUIDE.md](docs/DEPLOYMENT_GUIDE.md)
+- Chính sách bảo mật, Firewall, SSH, CSP, Rate Limit & Đổi mật khẩu Production: [SECURITY.md](SECURITY.md)
+- Mẫu biến môi trường Production: [.env.production.example](.env.production.example)

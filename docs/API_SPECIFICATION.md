@@ -68,3 +68,59 @@
 | `POST` | `/admin/users` | Admin | Cấp tài khoản mới (chỉ Admin được tạo; hỗ trợ cấp quyền `can_upload`) |
 | `DELETE` | `/admin/users/:id` | Admin | Thu hồi tài khoản (không cho tự xóa chính mình) |
 | `GET` | `/admin/system` | Admin | Thống kê dung lượng Block Volume, trạng thái backup & sức khỏe dịch vụ |
+
+---
+
+## Phase 5 — Playlists, Favorites, Listening History & Music Sharing (Đã triển khai)
+
+### Playlists (`/api/playlists` — Private per user, yêu cầu Auth + CSRF cho mutation)
+| Method | Endpoint | Quyền | Mô tả |
+| --- | --- | --- | --- |
+| `GET` | `/api/playlists` | Auth (Owner) | Danh sách Playlist của tài khoản (hỗ trợ `search`, `page`, `limit`) |
+| `POST` | `/api/playlists` | Auth + CSRF | Tạo Playlist mới (hỗ trợ `songId` để tạo kèm bài hát đầu tiên) |
+| `GET` | `/api/playlists/:id` | Owner (`403` nếu khác user) | Xem chi tiết Playlist kèm danh sách bài hát theo `position ASC` |
+| `PATCH` | `/api/playlists/:id` | Owner + CSRF | Đổi tên, mô tả, ảnh bìa, màu chủ đạo |
+| `DELETE` | `/api/playlists/:id` | Owner + CSRF | Xóa Playlist (không xóa `Song` và file nhạc gốc) |
+| `POST` | `/api/playlists/:id/songs` | Owner + CSRF | Thêm bài hát vào Playlist (`409 Conflict` nếu trùng) |
+| `DELETE` | `/api/playlists/:id/songs/:songId` | Owner + CSRF | Xóa bài hát khỏi Playlist và tự động dồn lại `position` |
+| `PATCH` | `/api/playlists/:id/reorder` | Owner + CSRF | Sắp xếp lại thứ tự bài hát bằng mảng `songIds` trong transaction |
+
+### Favorites (`/api/favorites` — Per user)
+| Method | Endpoint | Quyền | Mô tả |
+| --- | --- | --- | --- |
+| `GET` | `/api/favorites` | Auth (Owner) | Danh sách bài hát yêu thích của tài khoản (`createdAt DESC`) |
+| `POST` | `/api/favorites/:songId` | Auth + CSRF | Thêm bài hát yêu thích (`409 Conflict` nếu đã yêu thích) |
+| `DELETE` | `/api/favorites/:songId` | Auth + CSRF | Bỏ yêu thích |
+
+### Listening History (`/api/history` — Per user)
+| Method | Endpoint | Quyền | Mô tả |
+| --- | --- | --- | --- |
+| `GET` | `/api/history` | Auth (Owner) | Lịch sử nghe nhạc phân trang (`playedAt DESC`), chỉ trả dữ liệu của chính user |
+| `POST` | `/api/history` | Auth + CSRF | Ghi nhận lượt nghe khi đạt ngưỡng (`>= min(30s, 50% duration)`) + chống trùng 60s cooldown + tăng `playCount` |
+| `DELETE` | `/api/history/:id` | Owner + CSRF | Xóa một bản ghi lịch sử (`403` nếu thuộc user khác) |
+| `DELETE` | `/api/history` | Auth + CSRF | Xóa toàn bộ lịch sử nghe của tài khoản hiện tại |
+
+### Music Sharing (`/api/shares`)
+| Method | Endpoint | Quyền | Mô tả |
+| --- | --- | --- | --- |
+| `GET` | `/api/shares` | Auth (Owner) | Danh sách các liên kết chia sẻ đã tạo bởi tài khoản |
+| `POST` | `/api/shares` | Auth + CSRF | Tạo link chia sẻ cho `SONG` hoặc `PLAYLIST` (chỉ chủ sở hữu mới chia sẻ được playlist của mình), hỗ trợ `expiresInHours` / `expiresAt` |
+| `PATCH` | `/api/shares/:id` | Owner + CSRF | Bật/tắt (`isActive`) hoặc cập nhật hạn hiệu lực |
+| `DELETE` | `/api/shares/:id` | Owner + CSRF | Thu hồi vĩnh viễn liên kết chia sẻ (`revokedAt`) |
+| `GET` | `/api/shares/:token` | Public (Read-only) | Trả metadata an toàn của bài hát/playlist được chia sẻ (`410 Gone` nếu tắt/thu hồi/hết hạn, không lộ `storagePath` hay dữ liệu riêng tư) |
+| `GET` | `/api/shares/:token/stream/:songId` | Public (Token-scoped) | HTTP Range Streaming (`200`/`206`/`416`) chỉ cho đúng bài hát nằm trong phạm vi token (`403` chống IDOR) |
+| `GET` | `/api/shares/:token/cover/:songId` | Public (Token-scoped) | Ảnh bìa bài hát trong phạm vi token |
+
+---
+
+## 9. Health Check & Production Security Controls (Phase 6–7)
+| Method | Endpoint | Auth | Mô tả |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/health` | Public | Kiểm tra sống thực tế PostgreSQL (`SELECT 1`) & quyền đọc/ghi `STORAGE_ROOT` (`200 ok` / `503 degraded`) |
+
+- **Rate Limiting:**
+  - `POST /api/auth/login`: tối đa 15 lần / 15 phút (`RATE_LIMITED`, HTTP `429`).
+  - `GET /api/shares/:token`: tối đa 60 lần / phút (chống dò token).
+  - `GET /api/shares/:token/stream/:songId` & `/cover/:songId`: tối đa 180 lần / phút.
+  - Toàn bộ `/api/*`: tối đa 200 lần / phút.
+- **CORS & Security Headers:** Origin không thuộc `CORS_ORIGINS` bị từ chối với HTTP `403 Forbidden`. Mọi phản hồi đi kèm `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`, `Content-Security-Policy`, và ẩn `X-Powered-By`.

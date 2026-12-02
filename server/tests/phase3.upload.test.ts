@@ -229,21 +229,37 @@ describe('Phase 3 — Real Upload, Metadata Extraction, Artwork, Duplicates & Cl
     expect(() => storage.resolveSafePath('C:\\Windows\\System32')).toThrow();
   });
 
-  it('rejects unauthenticated upload with 401', async () => {
+  it('rejects unauthenticated upload with 401 and non-admin MEMBER upload with 403', async () => {
     const res = await request(app)
       .post('/api/songs/upload')
       .attach('file', createValidWavBuffer(0x81), 'unauth.wav');
     expect(res.status).toBe(401);
+
+    const memberA = await loginAs(memberAUsername, 'TestPass123!');
+    const singleForbidden = await request(app)
+      .post('/api/songs/upload')
+      .set('Cookie', memberA.cookie)
+      .set('X-CSRF-Token', memberA.csrfToken)
+      .attach('file', createValidWavBuffer(0x81), 'member_blocked.wav');
+    expect(singleForbidden.status).toBe(403);
+
+    const batchForbidden = await request(app)
+      .post('/api/songs/upload/batch')
+      .set('Cookie', memberA.cookie)
+      .set('X-CSRF-Token', memberA.csrfToken)
+      .attach('files', createValidWavBuffer(0x81), 'member_batch_blocked.wav');
+    expect(batchForbidden.status).toBe(403);
   });
 
-  it('uploads valid MP3 with ID3 metadata & embedded artwork, hides raw storagePath, and serves cover', async () => {
+  it('uploads valid MP3 as ADMIN with ID3 metadata & embedded artwork, hides raw storagePath, and serves cover to all members', async () => {
+    const admin = await loginAs(adminUsername, 'TestPass123!');
     const memberA = await loginAs(memberAUsername, 'TestPass123!');
     const mp3Buf = createTaggedMp3Buffer('Starlight Symphony', 'Lunar Echo', true);
 
     const res = await request(app)
       .post('/api/songs/upload')
-      .set('Cookie', memberA.cookie)
-      .set('X-CSRF-Token', memberA.csrfToken)
+      .set('Cookie', admin.cookie)
+      .set('X-CSRF-Token', admin.csrfToken)
       .attach('file', mp3Buf, 'starlight_raw.mp3');
 
     expect(res.status).toBe(201);
@@ -262,7 +278,13 @@ describe('Phase 3 — Real Upload, Metadata Extraction, Artwork, Duplicates & Cl
     expect(dbRecord?.storagePath).toMatch(/^music\/[0-9a-f-]{36}\.mp3$/);
     expect(await getStorage().exists(dbRecord!.storagePath!)).toBe(true);
 
-    // Fetch cover via authenticated endpoint
+    // Shared library: Member A can fetch song metadata and cover via authenticated endpoints
+    const memberSongRes = await request(app)
+      .get(`/api/songs/${song.id}`)
+      .set('Cookie', memberA.cookie);
+    expect(memberSongRes.status).toBe(200);
+    expect(memberSongRes.body.data.title).toBe('Starlight Symphony');
+
     const coverRes = await request(app)
       .get(`/api/songs/${song.id}/cover`)
       .set('Cookie', memberA.cookie);
@@ -271,13 +293,13 @@ describe('Phase 3 — Real Upload, Metadata Extraction, Artwork, Duplicates & Cl
   });
 
   it('supports MP3 missing-metadata fallback, WAV, FLAC, M4A, and rejects fake/unsupported/corrupt files', async () => {
-    const memberA = await loginAs(memberAUsername, 'TestPass123!');
+    const admin = await loginAs(adminUsername, 'TestPass123!');
 
     // 1. MP3 without ID3 tags -> title falls back to filename
     const untaggedRes = await request(app)
       .post('/api/songs/upload')
-      .set('Cookie', memberA.cookie)
-      .set('X-CSRF-Token', memberA.csrfToken)
+      .set('Cookie', admin.cookie)
+      .set('X-CSRF-Token', admin.csrfToken)
       .attach('file', createMp3Frames(6, 0x22), 'My_Acoustic_Sketch.mp3');
     expect(untaggedRes.status).toBe(201);
     expect(untaggedRes.body.data.title).toBe('My Acoustic Sketch');
@@ -286,8 +308,8 @@ describe('Phase 3 — Real Upload, Metadata Extraction, Artwork, Duplicates & Cl
     // 2. Valid WAV
     const wavRes = await request(app)
       .post('/api/songs/upload')
-      .set('Cookie', memberA.cookie)
-      .set('X-CSRF-Token', memberA.csrfToken)
+      .set('Cookie', admin.cookie)
+      .set('X-CSRF-Token', admin.csrfToken)
       .attach('file', createValidWavBuffer(0x82), 'studio_take.wav');
     expect(wavRes.status).toBe(201);
     expect(wavRes.body.data.format).toBe('WAV');
@@ -296,8 +318,8 @@ describe('Phase 3 — Real Upload, Metadata Extraction, Artwork, Duplicates & Cl
     // 3. Valid FLAC
     const flacRes = await request(app)
       .post('/api/songs/upload')
-      .set('Cookie', memberA.cookie)
-      .set('X-CSRF-Token', memberA.csrfToken)
+      .set('Cookie', admin.cookie)
+      .set('X-CSRF-Token', admin.csrfToken)
       .attach('file', createValidFlacBuffer(), 'lossless_track.flac');
     expect(flacRes.status).toBe(201);
     expect(flacRes.body.data.format).toBe('FLAC');
@@ -305,8 +327,8 @@ describe('Phase 3 — Real Upload, Metadata Extraction, Artwork, Duplicates & Cl
     // 4. Valid M4A
     const m4aRes = await request(app)
       .post('/api/songs/upload')
-      .set('Cookie', memberA.cookie)
-      .set('X-CSRF-Token', memberA.csrfToken)
+      .set('Cookie', admin.cookie)
+      .set('X-CSRF-Token', admin.csrfToken)
       .attach('file', createValidM4aBuffer(), 'voice_note.m4a');
     expect(m4aRes.status).toBe(201);
     expect(m4aRes.body.data.format).toBe('M4A');
@@ -314,16 +336,16 @@ describe('Phase 3 — Real Upload, Metadata Extraction, Artwork, Duplicates & Cl
     // 5. Unsupported extension (.txt)
     const txtRes = await request(app)
       .post('/api/songs/upload')
-      .set('Cookie', memberA.cookie)
-      .set('X-CSRF-Token', memberA.csrfToken)
+      .set('Cookie', admin.cookie)
+      .set('X-CSRF-Token', admin.csrfToken)
       .attach('file', Buffer.from('hello world'), 'notes.txt');
     expect(txtRes.status).toBe(400);
 
     // 6. Fake extension (.mp3 containing plain text)
     const fakeRes = await request(app)
       .post('/api/songs/upload')
-      .set('Cookie', memberA.cookie)
-      .set('X-CSRF-Token', memberA.csrfToken)
+      .set('Cookie', admin.cookie)
+      .set('X-CSRF-Token', admin.csrfToken)
       .attach('file', Buffer.from('NOT AN MP3 FILE AT ALL'), 'spoofed.mp3');
     expect(fakeRes.status).toBe(400);
 
@@ -332,65 +354,55 @@ describe('Phase 3 — Real Upload, Metadata Extraction, Artwork, Duplicates & Cl
     expect(tempEntries.length).toBe(0);
   });
 
-  it('detects SHA-256 duplicates across different filenames and across users without leaking private info', async () => {
-    const memberA = await loginAs(memberAUsername, 'TestPass123!');
-    const memberB = await loginAs(memberBUsername, 'TestPass123!');
+  it('detects SHA-256 duplicates across different filenames', async () => {
+    const admin = await loginAs(adminUsername, 'TestPass123!');
     const uniqueWav = createValidWavBuffer(0x95);
 
     const first = await request(app)
       .post('/api/songs/upload')
-      .set('Cookie', memberA.cookie)
-      .set('X-CSRF-Token', memberA.csrfToken)
+      .set('Cookie', admin.cookie)
+      .set('X-CSRF-Token', admin.csrfToken)
       .attach('file', uniqueWav, 'original_name.wav');
     expect(first.status).toBe(201);
 
-    // Same user, different filename -> 409 Conflict
+    // Same admin, different filename -> 409 Conflict
     const dupSameUser = await request(app)
       .post('/api/songs/upload')
-      .set('Cookie', memberA.cookie)
-      .set('X-CSRF-Token', memberA.csrfToken)
+      .set('Cookie', admin.cookie)
+      .set('X-CSRF-Token', admin.csrfToken)
       .attach('file', uniqueWav, 'renamed_copy.wav');
     expect(dupSameUser.status).toBe(409);
-
-    // Another user, same content -> 409 Conflict without leaking Member A's song title
-    const dupOtherUser = await request(app)
-      .post('/api/songs/upload')
-      .set('Cookie', memberB.cookie)
-      .set('X-CSRF-Token', memberB.csrfToken)
-      .attach('file', uniqueWav, 'someone_else.wav');
-    expect(dupOtherUser.status).toBe(409);
-    expect(dupOtherUser.body.error.message).not.toContain('original name');
   });
 
-  it('handles multi-file batch upload independently, album assignment, artwork override/remove, and safe trash/restore/permanent delete', async () => {
+  it('handles multi-file batch upload independently, shared album visibility, artwork override/remove, and safe trash/restore/permanent delete', async () => {
     const memberA = await loginAs(memberAUsername, 'TestPass123!');
     const memberB = await loginAs(memberBUsername, 'TestPass123!');
     const admin = await loginAs(adminUsername, 'TestPass123!');
 
-    // Create album as Member A
+    // Create album as Admin
     const albRes = await request(app)
       .post('/api/albums')
-      .set('Cookie', memberA.cookie)
-      .set('X-CSRF-Token', memberA.csrfToken)
+      .set('Cookie', admin.cookie)
+      .set('X-CSRF-Token', admin.csrfToken)
       .send({ name: 'P3 Batch Album' });
     expect(albRes.status).toBe(201);
-    const albumAId = albRes.body.data.id;
+    const albumId = albRes.body.data.id;
 
-    // Member B cannot upload into Member A's album
+    // Member B cannot upload into any album (403)
     const unauthAlbUpload = await request(app)
       .post('/api/songs/upload')
       .set('Cookie', memberB.cookie)
       .set('X-CSRF-Token', memberB.csrfToken)
-      .field('albumId', albumAId)
+      .field('albumId', albumId)
       .attach('file', createValidWavBuffer(0xa1), 'unauth_alb.wav');
     expect(unauthAlbUpload.status).toBe(403);
 
-    // Batch upload: 1 valid tagged MP3 + 1 fake invalid file -> valid succeeds, invalid fails independently
+    // Batch upload as Admin: 1 valid tagged MP3 + 1 fake invalid file -> valid succeeds, invalid fails independently
     const batchRes = await request(app)
       .post('/api/songs/upload/batch')
-      .set('Cookie', memberA.cookie)
-      .set('X-CSRF-Token', memberA.csrfToken)
-      .field('albumId', albumAId)
+      .set('Cookie', admin.cookie)
+      .set('X-CSRF-Token', admin.csrfToken)
+      .field('albumId', albumId)
       .attach('files', createTaggedMp3Buffer('Batch Track One', 'Batch Artist', true), 'batch_ok.mp3')
       .attach('files', Buffer.from('corrupt text'), 'batch_bad.mp3');
 
@@ -401,18 +413,18 @@ describe('Phase 3 — Real Upload, Metadata Extraction, Artwork, Duplicates & Cl
 
     const songId = batchRes.body.data.results[0].song.id;
 
-    // GET /api/albums/:id/songs includes the uploaded track
+    // Shared library: Member A sees the uploaded track via GET /api/albums/:id/songs
     const albSongsRes = await request(app)
-      .get(`/api/albums/${albumAId}/songs`)
+      .get(`/api/albums/${albumId}/songs`)
       .set('Cookie', memberA.cookie);
     expect(albSongsRes.status).toBe(200);
     expect(albSongsRes.body.data.some((s: { id: string }) => s.id === songId)).toBe(true);
 
-    // Move song out of album via PATCH /api/songs/:id/album
+    // Move song out of album via PATCH /api/songs/:id/album (as Admin)
     const unassignRes = await request(app)
       .patch(`/api/songs/${songId}/album`)
-      .set('Cookie', memberA.cookie)
-      .set('X-CSRF-Token', memberA.csrfToken)
+      .set('Cookie', admin.cookie)
+      .set('X-CSRF-Token', admin.csrfToken)
       .send({ albumId: null });
     expect(unassignRes.status).toBe(200);
     expect(unassignRes.body.data.albumId).toBeNull();
@@ -420,16 +432,16 @@ describe('Phase 3 — Real Upload, Metadata Extraction, Artwork, Duplicates & Cl
     // Artwork: reject invalid manual cover
     const badCover = await request(app)
       .post(`/api/songs/${songId}/cover`)
-      .set('Cookie', memberA.cookie)
-      .set('X-CSRF-Token', memberA.csrfToken)
+      .set('Cookie', admin.cookie)
+      .set('X-CSRF-Token', admin.csrfToken)
       .attach('cover', Buffer.from('not-an-image'), 'evil.png');
     expect(badCover.status).toBe(400);
 
     // Artwork: upload valid manual cover -> overrides embedded while preserving embedded
     const goodCover = await request(app)
       .post(`/api/songs/${songId}/cover`)
-      .set('Cookie', memberA.cookie)
-      .set('X-CSRF-Token', memberA.csrfToken)
+      .set('Cookie', admin.cookie)
+      .set('X-CSRF-Token', admin.csrfToken)
       .attach('cover', VALID_PNG_BLUE, 'custom.png');
     expect(goodCover.status).toBe(200);
     expect(goodCover.body.data.hasManualCover).toBe(true);
@@ -438,8 +450,8 @@ describe('Phase 3 — Real Upload, Metadata Extraction, Artwork, Duplicates & Cl
     // Remove manual cover -> falls back to embedded artwork
     const removeCover = await request(app)
       .delete(`/api/songs/${songId}/cover`)
-      .set('Cookie', memberA.cookie)
-      .set('X-CSRF-Token', memberA.csrfToken);
+      .set('Cookie', admin.cookie)
+      .set('X-CSRF-Token', admin.csrfToken);
     expect(removeCover.status).toBe(200);
     expect(removeCover.body.data.hasManualCover).toBe(false);
     expect(removeCover.body.data.hasEmbeddedCover).toBe(true);
@@ -447,8 +459,8 @@ describe('Phase 3 — Real Upload, Metadata Extraction, Artwork, Duplicates & Cl
     // Safe soft-delete moves physical file music/ -> trash/
     const softDel = await request(app)
       .delete(`/api/songs/${songId}`)
-      .set('Cookie', memberA.cookie)
-      .set('X-CSRF-Token', memberA.csrfToken);
+      .set('Cookie', admin.cookie)
+      .set('X-CSRF-Token', admin.csrfToken);
     expect(softDel.status).toBe(200);
 
     const trashedRecord = await prisma.song.findUnique({ where: { id: songId } });

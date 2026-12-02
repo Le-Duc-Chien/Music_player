@@ -24,6 +24,11 @@ enum AudioFormat {
   M4A
 }
 
+enum ShareTargetType {
+  SONG
+  PLAYLIST
+}
+
 model User {
   id               String     @id @default(uuid()) @db.Uuid
   username         String     @unique @db.VarChar(32)
@@ -41,9 +46,13 @@ model User {
   createdAt        DateTime   @default(now()) @map("created_at")
   updatedAt        DateTime   @updatedAt @map("updated_at")
 
-  albums   Album[]
-  songs    Song[]
-  sessions Session[]
+  albums           Album[]
+  songs            Song[]
+  sessions         Session[]
+  playlists        Playlist[]
+  favorites        Favorite[]
+  listeningHistory ListeningHistory[]
+  shareLinks       ShareLink[]
 
   @@index([role])
   @@index([status])
@@ -94,8 +103,12 @@ model Song {
   createdAt          DateTime    @default(now()) @map("created_at")
   updatedAt          DateTime    @updatedAt @map("updated_at")
 
-  album Album? @relation(fields: [albumId], references: [id], onDelete: SetNull)
-  owner User   @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  album            Album?             @relation(fields: [albumId], references: [id], onDelete: SetNull)
+  owner            User               @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  playlistItems    PlaylistSong[]
+  favorites        Favorite[]
+  listeningHistory ListeningHistory[]
+  shareLinks       ShareLink[]
 
   @@index([ownerId])
   @@index([albumId])
@@ -121,4 +134,94 @@ model Session {
   @@index([userId])
   @@index([expiresAt])
   @@map("sessions")
+}
+
+model Playlist {
+  id          String   @id @default(uuid()) @db.Uuid
+  name        String   @db.VarChar(150)
+  description String   @default("")
+  coverPath   String?  @map("cover_path")
+  accentColor String   @default("#1DB954") @map("accent_color") @db.VarChar(16)
+  ownerId     String   @map("owner_id") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  owner      User           @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  items      PlaylistSong[]
+  shareLinks ShareLink[]
+
+  @@index([ownerId])
+  @@index([updatedAt])
+  @@map("playlists")
+}
+
+model PlaylistSong {
+  id         String   @id @default(uuid()) @db.Uuid
+  playlistId String   @map("playlist_id") @db.Uuid
+  songId     String   @map("song_id") @db.Uuid
+  position   Int      @default(0)
+  addedAt    DateTime @default(now()) @map("added_at")
+
+  playlist Playlist @relation(fields: [playlistId], references: [id], onDelete: Cascade)
+  song     Song     @relation(fields: [songId], references: [id], onDelete: Cascade)
+
+  @@unique([playlistId, songId])
+  @@index([playlistId, position])
+  @@index([songId])
+  @@map("playlist_songs")
+}
+
+model Favorite {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  songId    String   @map("song_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  song Song @relation(fields: [songId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, songId])
+  @@index([userId, createdAt])
+  @@index([songId])
+  @@map("favorites")
+}
+
+model ListeningHistory {
+  id            String   @id @default(uuid()) @db.Uuid
+  userId        String   @map("user_id") @db.Uuid
+  songId        String   @map("song_id") @db.Uuid
+  playedSeconds Int      @default(0) @map("played_seconds")
+  playedAt      DateTime @default(now()) @map("played_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  song Song @relation(fields: [songId], references: [id], onDelete: Cascade)
+
+  @@index([userId, playedAt])
+  @@index([userId, songId, playedAt])
+  @@map("listening_history")
+}
+
+model ShareLink {
+  id          String          @id @default(uuid()) @db.Uuid
+  token       String          @unique @db.VarChar(64)
+  targetType  ShareTargetType @map("target_type")
+  songId      String?         @map("song_id") @db.Uuid
+  playlistId  String?         @map("playlist_id") @db.Uuid
+  ownerId     String          @map("owner_id") @db.Uuid
+  isActive    Boolean         @default(true) @map("is_active")
+  expiresAt   DateTime?       @map("expires_at")
+  revokedAt   DateTime?       @map("revoked_at")
+  accessCount Int             @default(0) @map("access_count")
+  createdAt   DateTime        @default(now()) @map("created_at")
+  updatedAt   DateTime        @updatedAt @map("updated_at")
+
+  owner    User      @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  song     Song?     @relation(fields: [songId], references: [id], onDelete: Cascade)
+  playlist Playlist? @relation(fields: [playlistId], references: [id], onDelete: Cascade)
+
+  @@index([ownerId])
+  @@index([songId])
+  @@index([playlistId])
+  @@index([expiresAt])
+  @@map("share_links")
 }

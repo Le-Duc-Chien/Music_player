@@ -1,16 +1,18 @@
-import { Home, Search, Music, Disc3, Upload } from 'lucide-react';
+import { Home, Music, ListMusic, Heart, Upload } from 'lucide-react';
 import { useMusic } from '../hooks/useMusic';
+import { useAuth } from '../contexts/AuthContext';
 import type { PageId } from '../types/music';
 
 export function MobileNav() {
+  const { isAdmin } = useAuth();
   const { activePage, navigateTo } = useMusic();
 
   const items: { id: PageId; label: string; icon: typeof Home }[] = [
     { id: 'home', label: 'Trang chủ', icon: Home },
-    { id: 'search', label: 'Tìm kiếm', icon: Search },
     { id: 'songs', label: 'Bài hát', icon: Music },
-    { id: 'albums', label: 'Album', icon: Disc3 },
-    { id: 'upload', label: 'Tải lên', icon: Upload },
+    { id: 'playlists', label: 'Playlist', icon: ListMusic },
+    { id: 'favorites', label: 'Yêu thích', icon: Heart },
+    ...(isAdmin ? [{ id: 'upload' as PageId, label: 'Tải lên', icon: Upload }] : []),
   ];
 
   return (
@@ -21,7 +23,8 @@ export function MobileNav() {
       {items.map((item) => {
         const Icon = item.icon;
         const active =
-          activePage === item.id || (item.id === 'albums' && activePage === 'album-detail');
+          activePage === item.id ||
+          (item.id === 'playlists' && activePage === 'playlist-detail');
         return (
           <button
             key={item.id}

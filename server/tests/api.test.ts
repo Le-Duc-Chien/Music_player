@@ -232,8 +232,9 @@ describe('My Music Phase 2 API — Auth, RBAC, Albums & Songs', () => {
     });
   });
 
-  describe('Albums & Ownership Validation', () => {
-    it('creates, updates, enforces ownership, and preserves songs on album delete (Business Rule #8)', async () => {
+  describe('Albums & Shared Library Ownership Validation', () => {
+    it('allows shared read, enforces edit/delete ownership, restricts song creation to Admin, and preserves songs on album delete (Business Rule #8)', async () => {
+      const admin = await loginAs(adminUsername, 'TestPass123!');
       const memberA = await loginAs(memberAUsername, 'TestPass123!');
       const memberB = await loginAs(memberBUsername, 'TestPass123!');
 
@@ -254,9 +255,9 @@ describe('My Music Phase 2 API — Auth, RBAC, Albums & Songs', () => {
       expect(createRes.status).toBe(201);
       const albumId = createRes.body.data.id;
 
-      // Member B cannot view, update, or delete Member A's album
+      // Shared library: Member B CAN view Member A's album (200), but CANNOT update or delete it (403)
       const bGet = await request(app).get(`/api/albums/${albumId}`).set('Cookie', memberB.cookie);
-      expect(bGet.status).toBe(403);
+      expect(bGet.status).toBe(200);
 
       const bPatch = await request(app)
         .patch(`/api/albums/${albumId}`)
@@ -265,11 +266,19 @@ describe('My Music Phase 2 API — Auth, RBAC, Albums & Songs', () => {
         .send({ name: 'Hacked' });
       expect(bPatch.status).toBe(403);
 
-      // Member A adds a song into the album
-      const songRes = await request(app)
+      // Member A CANNOT create/upload songs (Admin-only)
+      const memberSongRes = await request(app)
         .post('/api/songs')
         .set('Cookie', memberA.cookie)
         .set('X-CSRF-Token', memberA.csrfToken)
+        .send({ title: 'Blocked Song', artist: 'Artist A', albumId, format: 'FLAC', duration: 210 });
+      expect(memberSongRes.status).toBe(403);
+
+      // Admin adds a song into the album
+      const songRes = await request(app)
+        .post('/api/songs')
+        .set('Cookie', admin.cookie)
+        .set('X-CSRF-Token', admin.csrfToken)
         .send({ title: 'Preserved Song', artist: 'Artist A', albumId, format: 'FLAC', duration: 210 });
       expect(songRes.status).toBe(201);
       const songId = songRes.body.data.id;
@@ -283,7 +292,7 @@ describe('My Music Phase 2 API — Auth, RBAC, Albums & Songs', () => {
       expect(updateRes.status).toBe(200);
       expect(updateRes.body.data.name).toBe('Member A Album Updated');
 
-      // Member A deletes album -> song MUST remain with albumId = null
+      // Member A deletes album -> song MUST remain with albumId = null and remain visible in shared library
       const delRes = await request(app)
         .delete(`/api/albums/${albumId}`)
         .set('Cookie', memberA.cookie)
@@ -298,33 +307,39 @@ describe('My Music Phase 2 API — Auth, RBAC, Albums & Songs', () => {
     });
   });
 
-  describe('Songs Metadata, Ownership & Soft/Permanent Delete', () => {
-    it('validates album reference, enforces ownership, soft-deletes for Member, and permanently deletes for Admin', async () => {
+  describe('Songs Metadata, Shared Library & Admin-Only Upload', () => {
+    it('restricts creation to Admin, allows shared read for all members, enforces edit/delete ownership, and supports soft/permanent delete', async () => {
       const memberA = await loginAs(memberAUsername, 'TestPass123!');
       const memberB = await loginAs(memberBUsername, 'TestPass123!');
       const admin = await loginAs(adminUsername, 'TestPass123!');
 
-      // Non-existent album reference -> 400
+      // Non-existent album reference -> 400 (as Admin)
       const badAlbumRes = await request(app)
         .post('/api/songs')
-        .set('Cookie', memberA.cookie)
-        .set('X-CSRF-Token', memberA.csrfToken)
+        .set('Cookie', admin.cookie)
+        .set('X-CSRF-Token', admin.csrfToken)
         .send({
           title: 'Bad Ref Song',
           albumId: '00000000-0000-4000-8000-000000000000',
         });
       expect(badAlbumRes.status).toBe(400);
 
-      // Create song metadata as Member A
+      // Create song metadata as Admin
       const createRes = await request(app)
         .post('/api/songs')
-        .set('Cookie', memberA.cookie)
-        .set('X-CSRF-Token', memberA.csrfToken)
+        .set('Cookie', admin.cookie)
+        .set('X-CSRF-Token', admin.csrfToken)
         .send({ title: 'Midnight Test', artist: 'Tester', duration: 180, format: 'MP3' });
       expect(createRes.status).toBe(201);
       const songId = createRes.body.data.id;
 
-      // Member B cannot modify Member A's song
+      // Both Member A and Member B can see the song in the shared library
+      const aGet = await request(app).get(`/api/songs/${songId}`).set('Cookie', memberA.cookie);
+      expect(aGet.status).toBe(200);
+      const bGet = await request(app).get(`/api/songs/${songId}`).set('Cookie', memberB.cookie);
+      expect(bGet.status).toBe(200);
+
+      // Member B cannot modify Admin's song
       const bUpdate = await request(app)
         .patch(`/api/songs/${songId}`)
         .set('Cookie', memberB.cookie)
@@ -332,20 +347,20 @@ describe('My Music Phase 2 API — Auth, RBAC, Albums & Songs', () => {
         .send({ title: 'Unauthorized Edit' });
       expect(bUpdate.status).toBe(403);
 
-      // Member A cannot permanently delete
+      // Member A cannot delete Admin's song
       const aPermDel = await request(app)
         .delete(`/api/songs/${songId}?permanent=true`)
         .set('Cookie', memberA.cookie)
         .set('X-CSRF-Token', memberA.csrfToken);
       expect(aPermDel.status).toBe(403);
 
-      // Member A soft-deletes (hides) song
-      const aSoftDel = await request(app)
+      // Admin soft-deletes (hides) song
+      const adminSoftDel = await request(app)
         .delete(`/api/songs/${songId}`)
-        .set('Cookie', memberA.cookie)
-        .set('X-CSRF-Token', memberA.csrfToken);
-      expect(aSoftDel.status).toBe(200);
-      expect(aSoftDel.body.data.permanent).toBe(false);
+        .set('Cookie', admin.cookie)
+        .set('X-CSRF-Token', admin.csrfToken);
+      expect(adminSoftDel.status).toBe(200);
+      expect(adminSoftDel.body.data.permanent).toBe(false);
 
       // Admin sees hidden song and can restore it
       const adminRestore = await request(app)

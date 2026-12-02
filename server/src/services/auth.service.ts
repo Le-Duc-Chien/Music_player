@@ -6,6 +6,16 @@ import { ForbiddenError, UnauthorizedError } from '../utils/errors.js';
 import { serializeUser } from '../utils/serializers.js';
 import type { LoginInput } from '../validators/auth.validator.js';
 
+function logAuthFailure(reason: string, identifier: string, ipAddress?: string) {
+  if (env.isTest) return;
+  // Never log passwords, hashes, or session tokens
+  const safeId = identifier.slice(0, 64).replace(/[\r\n]/g, '');
+  const safeIp = (ipAddress ?? 'unknown').slice(0, 64).replace(/[\r\n]/g, '');
+  console.warn(
+    `[SECURITY] AUTH_FAILED timestamp=${new Date().toISOString()} reason=${reason} identifier=${safeId} ip=${safeIp}`
+  );
+}
+
 export const authService = {
   async login(input: LoginInput, meta: { userAgent?: string; ipAddress?: string }) {
     const identifier = input.username.trim().toLowerCase();
@@ -17,15 +27,18 @@ export const authService = {
     });
 
     if (!user) {
+      logAuthFailure('USER_NOT_FOUND', identifier, meta.ipAddress);
       throw new UnauthorizedError('Tên đăng nhập hoặc mật khẩu không chính xác.');
     }
 
     if (user.status !== UserStatus.ACTIVE) {
+      logAuthFailure('ACCOUNT_DISABLED', identifier, meta.ipAddress);
       throw new ForbiddenError('Tài khoản này đã bị vô hiệu hóa.');
     }
 
     const isValid = await verifyPassword(user.passwordHash, input.password);
     if (!isValid) {
+      logAuthFailure('INVALID_PASSWORD', identifier, meta.ipAddress);
       throw new UnauthorizedError('Tên đăng nhập hoặc mật khẩu không chính xác.');
     }
 

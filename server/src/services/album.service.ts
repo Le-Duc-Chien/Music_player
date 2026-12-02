@@ -5,9 +5,8 @@ import { serializeSong } from '../utils/serializers.js';
 import type { SafeUser } from '../types/express.js';
 
 export const albumService = {
-  async list(actor: SafeUser, params: { search?: string; page: number; limit: number }) {
+  async list(_actor: SafeUser, params: { search?: string; page: number; limit: number }) {
     const where: Prisma.AlbumWhereInput = {
-      ...(actor.role === UserRole.ADMIN ? {} : { ownerId: actor.id }),
       ...(params.search
         ? {
             OR: [
@@ -50,7 +49,7 @@ export const albumService = {
     };
   },
 
-  async getById(actor: SafeUser, albumId: string) {
+  async getById(_actor: SafeUser, albumId: string) {
     const album = await prisma.album.findUnique({
       where: { id: albumId },
       include: {
@@ -62,9 +61,6 @@ export const albumService = {
     });
 
     if (!album) throw new NotFoundError('Không tìm thấy album.');
-    if (actor.role !== UserRole.ADMIN && album.ownerId !== actor.id) {
-      throw new ForbiddenError('Bạn không có quyền truy cập album này.');
-    }
 
     return {
       ...album,

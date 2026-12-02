@@ -4,7 +4,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { formatDateShort, formatDuration, getGreeting } from '../utils/format';
 
 export function HomePage() {
-  const { currentUser } = useAuth();
+  const { currentUser, isAdmin } = useAuth();
   const {
     songs,
     albums,
@@ -61,7 +61,7 @@ export function HomePage() {
               {getGreeting()}, {currentUser?.displayName ?? 'bạn'}
             </h1>
             <p className="mt-1.5 max-w-xl text-sm text-[#B3B3B3]">
-              Không gian riêng của bạn hiện có{' '}
+              Kho nhạc chung hiện có{' '}
               <strong className="text-white">{songs.length} bài hát</strong> và{' '}
               <strong className="text-white">{albums.length} album</strong>.
             </p>
@@ -77,14 +77,16 @@ export function HomePage() {
               <Play className="h-4 w-4 fill-current" />
               <span>Phát nhanh</span>
             </button>
-            <button
-              type="button"
-              onClick={() => navigateTo('upload')}
-              className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-black/40 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-white/10"
-            >
-              <Upload className="h-4 w-4" />
-              <span>Tải nhạc lên</span>
-            </button>
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => navigateTo('upload')}
+                className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-black/40 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-white/10"
+              >
+                <Upload className="h-4 w-4" />
+                <span>Tải nhạc lên</span>
+              </button>
+            )}
           </div>
         </div>
       </section>

@@ -11,6 +11,8 @@ import {
   Clock3,
   Music,
   Heart,
+  FolderPlus,
+  Share2,
 } from 'lucide-react';
 import { useMusic } from '../hooks/useMusic';
 import { useAuth } from '../contexts/AuthContext';
@@ -20,9 +22,16 @@ import { formatDateShort, formatDuration, formatTotalDuration } from '../utils/f
 interface SongsPageProps {
   onEditSong: (song: Song) => void;
   onDeleteSong: (song: Song) => void;
+  onAddToPlaylist: (song: Song) => void;
+  onShareSong: (song: Song) => void;
 }
 
-export function SongsPage({ onEditSong, onDeleteSong }: SongsPageProps) {
+export function SongsPage({
+  onEditSong,
+  onDeleteSong,
+  onAddToPlaylist,
+  onShareSong,
+}: SongsPageProps) {
   const { currentUser } = useAuth();
   const {
     songs,
@@ -330,7 +339,7 @@ export function SongsPage({ onEditSong, onDeleteSong }: SongsPageProps) {
                   <div className="flex shrink-0 items-center justify-end gap-1">
                     <button
                       type="button"
-                      onClick={() => toggleLikeSong(song.id)}
+                      onClick={() => void toggleLikeSong(song.id)}
                       title={isLiked ? 'Bỏ yêu thích' : 'Yêu thích'}
                       aria-label={isLiked ? 'Bỏ yêu thích' : 'Yêu thích'}
                       className={`rounded-lg p-1.5 transition-colors hover:bg-white/10 ${
@@ -338,6 +347,24 @@ export function SongsPage({ onEditSong, onDeleteSong }: SongsPageProps) {
                       }`}
                     >
                       <Heart className={`h-4 w-4 ${isLiked ? 'fill-current' : ''}`} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onAddToPlaylist(song)}
+                      title="Thêm vào Playlist"
+                      aria-label="Thêm vào Playlist"
+                      className="rounded-lg p-1.5 text-[#B3B3B3] transition-colors hover:bg-white/10 hover:text-white"
+                    >
+                      <FolderPlus className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onShareSong(song)}
+                      title="Chia sẻ bài hát"
+                      aria-label="Chia sẻ bài hát"
+                      className="hidden rounded-lg p-1.5 text-[#B3B3B3] transition-colors hover:bg-white/10 hover:text-[#1DB954] sm:inline-flex"
+                    >
+                      <Share2 className="h-4 w-4" />
                     </button>
                     <button
                       type="button"

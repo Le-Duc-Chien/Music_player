@@ -47,7 +47,6 @@ export const songService = {
     const canViewDeleted = actor.role === UserRole.ADMIN && Boolean(params.includeDeleted);
 
     const where: Prisma.SongWhereInput = {
-      ...(actor.role === UserRole.ADMIN ? {} : { ownerId: actor.id }),
       ...(canViewDeleted ? {} : { isDeleted: false }),
       ...(params.albumId === 'unassigned'
         ? { albumId: null }
@@ -90,8 +89,8 @@ export const songService = {
   async getById(actor: SafeUser, songId: string) {
     const song = await prisma.song.findUnique({ where: { id: songId } });
     if (!song) throw new NotFoundError('Không tìm thấy bài hát.');
-    if (actor.role !== UserRole.ADMIN && (song.ownerId !== actor.id || song.isDeleted)) {
-      throw new ForbiddenError('Bạn không có quyền truy cập bài hát này.');
+    if (actor.role !== UserRole.ADMIN && song.isDeleted) {
+      throw new NotFoundError('Không tìm thấy bài hát.');
     }
     return serializeSong(song);
   },
@@ -170,7 +169,7 @@ export const songService = {
   },
 
   async getStreamInfo(
-    actor: SafeUser,
+    _actor: SafeUser,
     songId: string
   ): Promise<{ storageKey: string; size: number; contentType: string }> {
     const song = await prisma.song.findUnique({ where: { id: songId } });
@@ -179,9 +178,6 @@ export const songService = {
     }
     if (song.isDeleted) {
       throw new NotFoundError('Bài hát đã bị ẩn hoặc xóa và không thể phát.');
-    }
-    if (actor.role !== UserRole.ADMIN && song.ownerId !== actor.id) {
-      throw new ForbiddenError('Bạn không có quyền phát bài hát này.');
     }
     if (!song.storagePath) {
       throw new NotFoundError('Bài hát này chưa có file âm thanh vật lý trên bộ nhớ.');
@@ -203,13 +199,10 @@ export const songService = {
     };
   },
 
-  async recordPlay(actor: SafeUser, songId: string) {
+  async recordPlay(_actor: SafeUser, songId: string) {
     const song = await prisma.song.findUnique({ where: { id: songId } });
     if (!song || song.isDeleted) {
       throw new NotFoundError('Không tìm thấy bài hát.');
-    }
-    if (actor.role !== UserRole.ADMIN && song.ownerId !== actor.id) {
-      throw new ForbiddenError('Bạn không có quyền cập nhật lượt phát bài hát này.');
     }
 
     const updated = await prisma.song.update({
@@ -225,8 +218,8 @@ export const songService = {
   async getCover(actor: SafeUser, songId: string): Promise<{ buffer: Buffer; mime: string }> {
     const song = await prisma.song.findUnique({ where: { id: songId } });
     if (!song) throw new NotFoundError('Không tìm thấy bài hát.');
-    if (actor.role !== UserRole.ADMIN && (song.ownerId !== actor.id || song.isDeleted)) {
-      throw new ForbiddenError('Bạn không có quyền truy cập ảnh bìa này.');
+    if (actor.role !== UserRole.ADMIN && song.isDeleted) {
+      throw new NotFoundError('Không tìm thấy bài hát.');
     }
 
     // Display priority: Manual artwork > Embedded artwork

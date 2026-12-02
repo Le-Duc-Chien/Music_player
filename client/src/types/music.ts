@@ -35,6 +35,10 @@ export type PageId =
   | 'songs'
   | 'albums'
   | 'album-detail'
+  | 'playlists'
+  | 'playlist-detail'
+  | 'favorites'
+  | 'history'
   | 'upload'
   | 'settings'
   | 'profile'
@@ -99,4 +103,81 @@ export interface ToastItem {
   type: 'success' | 'info' | 'warning' | 'error';
   title: string;
   message?: string;
+}
+
+export interface Playlist {
+  id: string;
+  name: string;
+  description: string;
+  coverUrl: string;
+  rawCoverPath: string | null;
+  accentColor: string;
+  ownerId: string;
+  songCount: number;
+  songIds: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface FavoriteEntry {
+  id: string;
+  songId: string;
+  favoritedAt: string;
+}
+
+export interface ListeningHistoryEntry {
+  id: string;
+  songId: string;
+  playedAt: string;
+  playedSeconds: number;
+  albumName: string | null;
+  song: Song;
+}
+
+export type ShareTargetType = 'SONG' | 'PLAYLIST';
+
+export interface ShareLinkItem {
+  id: string;
+  token: string;
+  targetType: ShareTargetType;
+  songId: string | null;
+  playlistId: string | null;
+  targetTitle: string;
+  targetSubtitle: string;
+  isActive: boolean;
+  expiresAt: string | null;
+  revokedAt: string | null;
+  isExpired: boolean;
+  accessCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PublicShareSong {
+  id: string;
+  title: string;
+  artist: string;
+  albumName: string | null;
+  duration: number;
+  format: AudioFormat;
+  hasAudioFile: boolean;
+  coverUrl: string | null;
+  streamUrl: string | null;
+}
+
+export interface PublicShareData {
+  token: string;
+  targetType: ShareTargetType;
+  sharedBy: string;
+  expiresAt: string | null;
+  song?: PublicShareSong;
+  playlist?: {
+    id: string;
+    name: string;
+    description: string;
+    coverPath: string | null;
+    accentColor: string;
+    songCount: number;
+    songs: PublicShareSong[];
+  };
 }

@@ -26,9 +26,10 @@ songRouter.use(requireAuth);
 
 songRouter.get('/', validateQuery(listSongsQuerySchema), songController.list);
 
-// Real audio upload endpoints (Phase 3)
+// Real audio upload endpoints (Admin only)
 songRouter.post(
   '/upload',
+  requireRole(UserRole.ADMIN),
   uploadRateLimiter,
   requireCsrf,
   audioUploadMiddleware.fields([
@@ -40,6 +41,7 @@ songRouter.post(
 
 songRouter.post(
   '/upload/batch',
+  requireRole(UserRole.ADMIN),
   uploadRateLimiter,
   requireCsrf,
   audioUploadMiddleware.array('files'),
@@ -47,7 +49,13 @@ songRouter.post(
 );
 
 songRouter.get('/:id', validateParams(uuidParamSchema), songController.getById);
-songRouter.post('/', requireCsrf, validateBody(createSongSchema), songController.create);
+songRouter.post(
+  '/',
+  requireRole(UserRole.ADMIN),
+  requireCsrf,
+  validateBody(createSongSchema),
+  songController.create
+);
 songRouter.patch(
   '/:id',
   requireCsrf,

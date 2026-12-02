@@ -89,15 +89,17 @@ export function Header() {
 
       {/* Right Actions */}
       <div className="flex shrink-0 items-center gap-2">
-        <button
-          type="button"
-          onClick={() => navigateTo('upload')}
-          className="hidden items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-bold text-black transition-opacity hover:opacity-90 sm:inline-flex"
-          style={{ backgroundColor: 'var(--user-accent)' }}
-        >
-          <Upload className="h-3.5 w-3.5 stroke-[2.5]" />
-          <span>Tải nhạc</span>
-        </button>
+        {isAdmin && (
+          <button
+            type="button"
+            onClick={() => navigateTo('upload')}
+            className="hidden items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-bold text-black transition-opacity hover:opacity-90 sm:inline-flex"
+            style={{ backgroundColor: 'var(--user-accent)' }}
+          >
+            <Upload className="h-3.5 w-3.5 stroke-[2.5]" />
+            <span>Tải nhạc</span>
+          </button>
+        )}
 
         {isAdmin && (
           <button

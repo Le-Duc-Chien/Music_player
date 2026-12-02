@@ -41,3 +41,9 @@ export class ConflictError extends AppError {
     super(409, 'CONFLICT', message);
   }
 }
+
+export class GoneError extends AppError {
+  constructor(message = 'Resource is no longer available') {
+    super(410, 'GONE', message);
+  }
+}

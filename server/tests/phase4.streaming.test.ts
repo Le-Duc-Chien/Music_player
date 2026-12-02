@@ -105,11 +105,11 @@ describe('Phase 4 — HTTP Range Audio Streaming & Playback Metrics', () => {
       }),
     ]);
 
-    const memberA = await loginAs(memberAUsername, 'TestPass123!');
+    const admin = await loginAs(adminUsername, 'TestPass123!');
     const uploadRes = await request(app)
       .post('/api/songs/upload')
-      .set('Cookie', memberA.cookie)
-      .set('X-CSRF-Token', memberA.csrfToken)
+      .set('Cookie', admin.cookie)
+      .set('X-CSRF-Token', admin.csrfToken)
       .attach('file', wavBuffer, 'stream_test.wav');
     expect(uploadRes.status).toBe(201);
     expect(uploadRes.body.data.hasAudioFile).toBe(true);
@@ -225,7 +225,7 @@ describe('Phase 4 — HTTP Range Audio Streaming & Playback Metrics', () => {
     expect(r4.headers['content-range']).toBe(`bytes */${total}`);
   });
 
-  it('enforces auth (401), RBAC ownership (403), admin access (206), missing/deleted song (404), and playCount update', async () => {
+  it('enforces auth (401), shared library streaming for all members (206), missing/deleted song (404), and playCount update', async () => {
     const memberA = await loginAs(memberAUsername, 'TestPass123!');
     const memberB = await loginAs(memberBUsername, 'TestPass123!');
     const admin = await loginAs(adminUsername, 'TestPass123!');
@@ -234,13 +234,14 @@ describe('Phase 4 — HTTP Range Audio Streaming & Playback Metrics', () => {
     const unauth = await request(app).get(`/api/songs/${uploadedSongId}/stream`);
     expect(unauth.status).toBe(401);
 
-    // Member B (not owner) -> 403
-    const forbidden = await request(app)
+    // Shared library: Member B CAN stream Admin's song -> 206
+    const memberBStream = await request(app)
       .get(`/api/songs/${uploadedSongId}/stream`)
-      .set('Cookie', memberB.cookie);
-    expect(forbidden.status).toBe(403);
+      .set('Cookie', memberB.cookie)
+      .set('Range', 'bytes=0-63');
+    expect(memberBStream.status).toBe(206);
 
-    // Admin can stream Member A's song -> 206
+    // Admin can stream song -> 206
     const adminStream = await request(app)
       .get(`/api/songs/${uploadedSongId}/stream`)
       .set('Cookie', admin.cookie)
@@ -253,20 +254,27 @@ describe('Phase 4 — HTTP Range Audio Streaming & Playback Metrics', () => {
       .set('Cookie', memberA.cookie);
     expect(missing.status).toBe(404);
 
-    // Record play increments playCount
+    // Record play increments playCount for any authenticated member
     const playRes = await request(app)
       .post(`/api/songs/${uploadedSongId}/play`)
-      .set('Cookie', memberA.cookie)
-      .set('X-CSRF-Token', memberA.csrfToken);
+      .set('Cookie', memberB.cookie)
+      .set('X-CSRF-Token', memberB.csrfToken);
     expect(playRes.status).toBe(200);
     expect(playRes.body.data.playCount).toBe(1);
     expect(playRes.body.data.lastPlayedAt).toBeTruthy();
 
-    // Soft-deleted song cannot be streamed -> 404
-    const softDel = await request(app)
+    // Member A cannot delete Admin's song -> 403
+    const memberSoftDel = await request(app)
       .delete(`/api/songs/${uploadedSongId}`)
       .set('Cookie', memberA.cookie)
       .set('X-CSRF-Token', memberA.csrfToken);
+    expect(memberSoftDel.status).toBe(403);
+
+    // Admin soft-deletes song -> cannot be streamed (404)
+    const softDel = await request(app)
+      .delete(`/api/songs/${uploadedSongId}`)
+      .set('Cookie', admin.cookie)
+      .set('X-CSRF-Token', admin.csrfToken);
     expect(softDel.status).toBe(200);
 
     const streamDeleted = await request(app)

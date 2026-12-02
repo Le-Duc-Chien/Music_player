@@ -1,0 +1,124 @@
+# ==============================================================================
+# My Music — Production Docker Compose (Oracle Cloud Always Free — 0 USD/month)
+#
+# Architecture:
+#   Internet -> Caddy (80/443, React SPA + Reverse Proxy + Automatic HTTPS)
+#                 -> Backend (internal:3001, Node.js/Express, non-root uid 1001)
+#                      -> PostgreSQL 17 (internal:5432, NO public port)
+#                      -> Cloud Block Volume (/srv/mymusic/storage)
+# ==============================================================================
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: mymusic-postgres
+    restart: unless-stopped
+    logging: *default-logging
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-mymusic}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env.production}
+      POSTGRES_DB: ${POSTGRES_DB:-mymusic}
+      PGDATA: /var/lib/postgresql/data/pgdata
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks:
+      - internal
+    # PostgreSQL port is intentionally NOT published to the host or Internet.
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-mymusic} -d ${POSTGRES_DB:-mymusic}"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    security_opt:
+      - no-new-privileges:true
+
+  backend:
+    build:
+      context: ./server
+      dockerfile: Dockerfile
+    container_name: mymusic-backend
+    restart: unless-stopped
+    logging: *default-logging
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: 3001
+      DATABASE_URL: postgresql://${POSTGRES_USER:-mymusic}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@postgres:5432/${POSTGRES_DB:-mymusic}?schema=public
+      CORS_ORIGINS: ${CORS_ORIGINS:?CORS_ORIGINS must be set in .env.production}
+      SESSION_TTL_HOURS: ${SESSION_TTL_HOURS:-168}
+      COOKIE_SECURE: ${COOKIE_SECURE:-true}
+      COOKIE_SAME_SITE: ${COOKIE_SAME_SITE:-lax}
+      STORAGE_ROOT: /srv/mymusic/storage
+      MAX_UPLOAD_FILE_SIZE_MB: ${MAX_UPLOAD_FILE_SIZE_MB:-100}
+      MAX_COVER_SIZE_MB: ${MAX_COVER_SIZE_MB:-5}
+      MAX_BATCH_UPLOAD_FILES: ${MAX_BATCH_UPLOAD_FILES:-20}
+    volumes:
+      # Bind-mount persistent Cloud Block Volume (NEVER inside container layer)
+      - ${HOST_STORAGE_PATH:-/srv/mymusic/storage}:/srv/mymusic/storage
+    networks:
+      - internal
+    # Backend port is intentionally NOT published to the host or Internet; only Caddy reaches it.
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3001/api/health >/dev/null 2>&1 || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 25s
+    security_opt:
+      - no-new-privileges:true
+
+  caddy:
+    build:
+      context: ./client
+      dockerfile: Dockerfile
+      args:
+        VITE_API_BASE_URL: /api
+    container_name: mymusic-caddy
+    restart: unless-stopped
+    logging: *default-logging
+    depends_on:
+      backend:
+        condition: service_healthy
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN:-:80}
+      ACME_EMAIL: ${ACME_EMAIL:-admin@example.com}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      - internal
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:80/healthz >/dev/null 2>&1 || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    security_opt:
+      - no-new-privileges:true
+
+networks:
+  internal:
+    driver: bridge
+
+volumes:
+  pgdata:
+    name: mymusic_pgdata
+  caddy_data:
+    name: mymusic_caddy_data
+  caddy_config:
+    name: mymusic_caddy_config

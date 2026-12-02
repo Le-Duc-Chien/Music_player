@@ -9,8 +9,12 @@ import {
   Music,
   Upload,
   ListPlus,
+  Heart,
+  FolderPlus,
+  Share2,
 } from 'lucide-react';
 import { useMusic } from '../hooks/useMusic';
+import { useAuth } from '../contexts/AuthContext';
 import type { Album, Song } from '../types/music';
 import { formatDateShort, formatDuration, formatTotalDuration } from '../utils/format';
 
@@ -19,6 +23,8 @@ interface AlbumDetailPageProps {
   onDeleteAlbum: (album: Album) => void;
   onEditSong: (song: Song) => void;
   onDeleteSong: (song: Song) => void;
+  onAddToPlaylist: (song: Song) => void;
+  onShareSong: (song: Song) => void;
 }
 
 export function AlbumDetailPage({
@@ -26,7 +32,10 @@ export function AlbumDetailPage({
   onDeleteAlbum,
   onEditSong,
   onDeleteSong,
+  onAddToPlaylist,
+  onShareSong,
 }: AlbumDetailPageProps) {
+  const { isAdmin } = useAuth();
   const {
     selectedAlbumId,
     getAlbumById,
@@ -34,6 +43,8 @@ export function AlbumDetailPage({
     navigateTo,
     currentSong,
     isPlaying,
+    likedSongIds,
+    toggleLikeSong,
     playSong,
     playAlbum,
     togglePlay,
@@ -156,16 +167,20 @@ export function AlbumDetailPage({
           <Music className="mb-3 h-10 w-10 text-[#727272]" />
           <h2 className="text-base font-bold text-white">Album này chưa có bài hát</h2>
           <p className="mt-1 max-w-sm text-sm text-[#B3B3B3]">
-            Bạn có thể tải nhạc mới vào album này hoặc chuyển bài hát từ mục Bài hát.
+            {isAdmin
+              ? 'Bạn có thể tải nhạc mới vào album này hoặc chuyển bài hát từ mục Bài hát.'
+              : 'Album này hiện chưa có bài hát nào.'}
           </p>
-          <button
-            type="button"
-            onClick={() => navigateTo('upload')}
-            className="mt-4 inline-flex items-center gap-2 rounded-full bg-[#1DB954] px-5 py-2 text-sm font-bold text-black hover:bg-[#1ed760]"
-          >
-            <Upload className="h-4 w-4" />
-            <span>Tải nhạc lên</span>
-          </button>
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => navigateTo('upload')}
+              className="mt-4 inline-flex items-center gap-2 rounded-full bg-[#1DB954] px-5 py-2 text-sm font-bold text-black hover:bg-[#1ed760]"
+            >
+              <Upload className="h-4 w-4" />
+              <span>Tải nhạc lên</span>
+            </button>
+          )}
         </div>
       ) : (
         <div className="overflow-hidden rounded-2xl border border-white/5 bg-[#181818]">
@@ -246,6 +261,36 @@ export function AlbumDetailPage({
                   </span>
 
                   <div className="flex shrink-0 items-center justify-end gap-1">
+                    <button
+                      type="button"
+                      onClick={() => void toggleLikeSong(song.id)}
+                      title={likedSongIds.includes(song.id) ? 'Bỏ yêu thích' : 'Yêu thích'}
+                      className={`rounded-lg p-1.5 hover:bg-white/10 ${
+                        likedSongIds.includes(song.id)
+                          ? 'text-rose-400'
+                          : 'text-[#B3B3B3] hover:text-white'
+                      }`}
+                    >
+                      <Heart
+                        className={`h-4 w-4 ${likedSongIds.includes(song.id) ? 'fill-current' : ''}`}
+                      />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onAddToPlaylist(song)}
+                      title="Thêm vào Playlist"
+                      className="rounded-lg p-1.5 text-[#B3B3B3] hover:bg-white/10 hover:text-white"
+                    >
+                      <FolderPlus className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onShareSong(song)}
+                      title="Chia sẻ bài hát"
+                      className="hidden rounded-lg p-1.5 text-[#B3B3B3] hover:bg-white/10 hover:text-[#1DB954] sm:inline-flex"
+                    >
+                      <Share2 className="h-4 w-4" />
+                    </button>
                     <button
                       type="button"
                       onClick={() => addToQueue(song.id)}

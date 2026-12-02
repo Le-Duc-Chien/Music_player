@@ -2,10 +2,15 @@ import React, { createContext, useCallback, useEffect, useMemo, useRef, useState
 import type {
   Album,
   AudioFormat,
+  FavoriteEntry,
+  ListeningHistoryEntry,
   PageId,
   PlaybackRate,
   PlaybackSettings,
+  Playlist,
   RepeatMode,
+  ShareLinkItem,
+  ShareTargetType,
   Song,
 } from '../types/music';
 import { DEFAULT_USER_PREFERENCES } from '../services/mockUsers';
@@ -51,6 +56,64 @@ export interface ServerSongDto {
   isDeleted: boolean;
   deletedAt: string | null;
   createdAt: string;
+}
+
+interface ServerPlaylistDto {
+  id: string;
+  name: string;
+  description: string;
+  coverPath: string | null;
+  accentColor: string;
+  ownerId: string;
+  songCount: number;
+  songIds?: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface ServerFavoriteDto {
+  id: string;
+  songId: string;
+  favoritedAt: string;
+  song: ServerSongDto;
+}
+
+interface ServerHistoryEntryDto {
+  id: string;
+  songId: string;
+  playedAt: string;
+  playedSeconds: number;
+  albumName: string | null;
+  song: ServerSongDto;
+}
+
+function buildPlaylistFallbackCover(pl: ServerPlaylistDto, idx: number): string {
+  if (pl.coverPath) return pl.coverPath;
+  const accent = pl.accentColor || '#1DB954';
+  return createAlbumCoverSvg({
+    title: pl.name,
+    subtitle: 'PLAYLIST',
+    from: '#1e1b4b',
+    via: accent,
+    to: '#09090b',
+    style: ARTWORK_STYLES[idx % ARTWORK_STYLES.length],
+  });
+}
+
+function mapServerPlaylist(dto: ServerPlaylistDto, idx: number): Playlist {
+  return {
+    id: dto.id,
+    name: dto.name,
+    description: dto.description ?? '',
+    coverUrl: buildPlaylistFallbackCover(dto, idx),
+    rawCoverPath: dto.coverPath,
+    accentColor: dto.accentColor || '#1DB954',
+    ownerId: dto.ownerId,
+    songCount: dto.songCount ?? dto.songIds?.length ?? 0,
+    songIds: dto.songIds ?? [],
+    createdAt: dto.createdAt,
+    updatedAt: dto.updatedAt,
+  };
 }
 
 const ARTWORK_STYLES = ['prism', 'waves', 'vinyl', 'eclipse', 'aurora', 'grid'] as const;
@@ -114,14 +177,31 @@ export interface UpdateSongInput {
   albumId: string | null;
 }
 
+export interface CreatePlaylistInput {
+  name: string;
+  description: string;
+  coverPath?: string | null;
+  accentColor?: string;
+  songId?: string;
+}
+
+export interface CreateShareInput {
+  targetType: ShareTargetType;
+  songId?: string;
+  playlistId?: string;
+  expiresInHours?: number | null;
+}
+
 export interface MusicContextValue {
   // Navigation
   activePage: PageId;
   selectedAlbumId: string | null;
+  selectedPlaylistId: string | null;
   globalSearchQuery: string;
   setGlobalSearchQuery: (q: string) => void;
   navigateTo: (page: PageId) => void;
   openAlbum: (albumId: string) => void;
+  openPlaylist: (playlistId: string) => void;
 
   // Library Data (PostgreSQL via REST API)
   isLibraryLoading: boolean;
@@ -130,7 +210,9 @@ export interface MusicContextValue {
   songs: Song[];
   deletedSongs: Song[];
   likedSongIds: string[];
-  toggleLikeSong: (songId: string) => void;
+  favoriteEntries: FavoriteEntry[];
+  favoriteSongs: Song[];
+  toggleLikeSong: (songId: string) => Promise<void>;
   getAlbumById: (albumId: string | null) => Album | undefined;
   getSongsByAlbum: (albumId: string) => Song[];
   createAlbum: (input: CreateAlbumInput) => Promise<Album | null>;
@@ -141,6 +223,32 @@ export interface MusicContextValue {
   deleteSong: (songId: string) => Promise<void>;
   registerUploadedSong: (dto: ServerSongDto) => void;
   addMockSongsToSession: (newSongs: Song[]) => Promise<void>;
+
+  // Playlists (Phase 5)
+  playlists: Playlist[];
+  getPlaylistById: (playlistId: string | null) => Playlist | undefined;
+  getSongsByPlaylist: (playlistId: string) => Song[];
+  createPlaylist: (input: CreatePlaylistInput) => Promise<Playlist | null>;
+  updatePlaylist: (playlistId: string, input: Partial<CreatePlaylistInput>) => Promise<void>;
+  deletePlaylist: (playlistId: string) => Promise<void>;
+  addSongToPlaylist: (playlistId: string, songId: string) => Promise<boolean>;
+  removeSongFromPlaylist: (playlistId: string, songId: string) => Promise<void>;
+  reorderPlaylistSongs: (playlistId: string, songIds: string[]) => Promise<void>;
+  playPlaylist: (playlistId: string, shuffle?: boolean) => void;
+  addPlaylistToQueue: (playlistId: string) => void;
+
+  // Listening History (Phase 5)
+  listeningHistory: ListeningHistoryEntry[];
+  refreshHistory: () => Promise<void>;
+  deleteHistoryEntry: (entryId: string) => Promise<void>;
+  clearListeningHistory: () => Promise<void>;
+
+  // Music Sharing (Phase 5)
+  shareLinks: ShareLinkItem[];
+  refreshShareLinks: () => Promise<void>;
+  createShareLink: (input: CreateShareInput) => Promise<ShareLinkItem | null>;
+  toggleShareLink: (shareId: string, isActive: boolean) => Promise<void>;
+  revokeShareLink: (shareId: string) => Promise<void>;
 
   // Admin Controls
   restoreSong: (songId: string) => Promise<void>;
@@ -198,15 +306,27 @@ export function MusicProvider({ children }: { children: React.ReactNode }) {
   // Navigation
   const [activePage, setActivePage] = useState<PageId>('home');
   const [selectedAlbumId, setSelectedAlbumId] = useState<string | null>(null);
+  const [selectedPlaylistId, setSelectedPlaylistId] = useState<string | null>(null);
   const [globalSearchQuery, setGlobalSearchQuery] = useState('');
 
   // Library Data from PostgreSQL API
   const [isLibraryLoading, setIsLibraryLoading] = useState(false);
   const [albums, setAlbums] = useState<Album[]>([]);
   const [allSongs, setAllSongs] = useState<Song[]>([]);
-  const [likedSongIds, setLikedSongIds] = useState<string[]>([]);
+  const [playlists, setPlaylists] = useState<Playlist[]>([]);
+  const [favoriteEntries, setFavoriteEntries] = useState<FavoriteEntry[]>([]);
+  const [listeningHistory, setListeningHistory] = useState<ListeningHistoryEntry[]>([]);
+  const [shareLinks, setShareLinks] = useState<ShareLinkItem[]>([]);
+
+  const likedSongIds = useMemo(() => favoriteEntries.map((f) => f.songId), [favoriteEntries]);
 
   const songs = useMemo(() => allSongs.filter((s) => !s.isDeleted), [allSongs]);
+  const favoriteSongs = useMemo(() => {
+    const songMap = new Map(songs.map((s) => [s.id, s]));
+    return favoriteEntries
+      .map((entry) => songMap.get(entry.songId))
+      .filter((s): s is Song => Boolean(s));
+  }, [favoriteEntries, songs]);
   const deletedSongs = useMemo(
     () =>
       allSongs
@@ -260,6 +380,10 @@ export function MusicProvider({ children }: { children: React.ReactNode }) {
       audioEngine.stop();
       setAlbums([]);
       setAllSongs([]);
+      setPlaylists([]);
+      setFavoriteEntries([]);
+      setListeningHistory([]);
+      setShareLinks([]);
       setOriginalQueueIds([]);
       setQueueIds([]);
       setCurrentSongId(null);
@@ -273,19 +397,42 @@ export function MusicProvider({ children }: { children: React.ReactNode }) {
 
     setIsLibraryLoading(true);
     try {
-      const [albumDtos, songDtos] = await Promise.all([
-        apiRequest<ServerAlbumDto[]>('/albums?limit=100'),
-        apiRequest<ServerSongDto[]>(
-          isAdmin ? '/songs?limit=100&includeDeleted=true' : '/songs?limit=100'
-        ),
-      ]);
+      const [albumDtos, songDtos, playlistDtos, favoriteDtos, historyDtos, shareDtos] =
+        await Promise.all([
+          apiRequest<ServerAlbumDto[]>('/albums?limit=100'),
+          apiRequest<ServerSongDto[]>(
+            isAdmin ? '/songs?limit=100&includeDeleted=true' : '/songs?limit=100'
+          ),
+          apiRequest<ServerPlaylistDto[]>('/playlists?limit=100'),
+          apiRequest<ServerFavoriteDto[]>('/favorites'),
+          apiRequest<ServerHistoryEntryDto[]>('/history?limit=50'),
+          apiRequest<ShareLinkItem[]>('/shares'),
+        ]);
 
       const mappedAlbums = albumDtos.map(mapServerAlbum);
       const albumMap = new Map(mappedAlbums.map((a) => [a.id, a]));
       const mappedSongs = songDtos.map((dto) => mapServerSong(dto, albumMap));
+      const mappedPlaylists = playlistDtos.map(mapServerPlaylist);
+      const mappedFavorites: FavoriteEntry[] = favoriteDtos.map((f) => ({
+        id: f.id,
+        songId: f.songId,
+        favoritedAt: f.favoritedAt,
+      }));
+      const mappedHistory: ListeningHistoryEntry[] = historyDtos.map((h) => ({
+        id: h.id,
+        songId: h.songId,
+        playedAt: h.playedAt,
+        playedSeconds: h.playedSeconds,
+        albumName: h.albumName,
+        song: mapServerSong(h.song, albumMap),
+      }));
 
       setAlbums(mappedAlbums);
       setAllSongs(mappedSongs);
+      setPlaylists(mappedPlaylists);
+      setFavoriteEntries(mappedFavorites);
+      setListeningHistory(mappedHistory);
+      setShareLinks(shareDtos);
 
       const visibleSongs = mappedSongs.filter((s) => !s.isDeleted);
       const visibleIds = visibleSongs.map((s) => s.id);
@@ -316,12 +463,16 @@ export function MusicProvider({ children }: { children: React.ReactNode }) {
     setPlaybackError(null);
     setActivePage('home');
     setSelectedAlbumId(null);
+    setSelectedPlaylistId(null);
     setGlobalSearchQuery('');
     setIsQueueOpen(false);
     setIsMobilePlayerOpen(false);
     setCurrentTime(0);
     setAudioDuration(0);
-    setLikedSongIds([]);
+    setFavoriteEntries([]);
+    setPlaylists([]);
+    setListeningHistory([]);
+    setShareLinks([]);
     playRecordedForSongRef.current = null;
     void loadLibrary();
   }, [userId, isAuthenticated, loadLibrary]);
@@ -402,32 +553,62 @@ export function MusicProvider({ children }: { children: React.ReactNode }) {
     [isMuted, playbackRate, showToast, volume]
   );
 
-  // Record playCount once playback crosses threshold (30s or 50% of short track)
-  const maybeRecordPlayThreshold = useCallback((song: Song, elapsed: number, totalDur: number) => {
-    if (playRecordedForSongRef.current === song.id) return;
-    const effectiveDur = totalDur > 0 ? totalDur : song.duration;
-    const threshold = effectiveDur > 0 ? Math.min(30, Math.max(3, Math.floor(effectiveDur * 0.5))) : 30;
-    if (elapsed >= threshold) {
-      playRecordedForSongRef.current = song.id;
-      void apiRequest<ServerSongDto>(`/songs/${song.id}/play`, { method: 'POST' })
-        .then((updated) => {
-          setAllSongs((prev) =>
-            prev.map((s) =>
-              s.id === song.id
-                ? {
-                    ...s,
-                    playCount: updated.playCount,
-                    lastPlayedAt: updated.lastPlayedAt ?? s.lastPlayedAt,
-                  }
-                : s
-            )
-          );
+  // Record listening history & playCount once playback crosses threshold (30s or 50% of short track)
+  const maybeRecordPlayThreshold = useCallback(
+    (song: Song, elapsed: number, totalDur: number) => {
+      if (playRecordedForSongRef.current === song.id) return;
+      const effectiveDur = totalDur > 0 ? totalDur : song.duration;
+      const threshold =
+        effectiveDur > 0 ? Math.min(30, Math.max(1, Math.ceil(effectiveDur * 0.5))) : 30;
+      if (elapsed >= threshold) {
+        playRecordedForSongRef.current = song.id;
+        void apiRequest<{
+          recorded: boolean;
+          entry?: ServerHistoryEntryDto;
+          playCount?: number;
+          lastPlayedAt?: string | null;
+        }>('/history', {
+          method: 'POST',
+          body: {
+            songId: song.id,
+            playedSeconds: Math.round(elapsed),
+          },
         })
-        .catch(() => {
-          // Non-fatal metric error
-        });
-    }
-  }, []);
+          .then((result) => {
+            if (result.recorded && result.entry) {
+              const entry = result.entry;
+              setAllSongs((prev) =>
+                prev.map((s) =>
+                  s.id === song.id
+                    ? {
+                        ...s,
+                        playCount: result.playCount ?? s.playCount + 1,
+                        lastPlayedAt: result.lastPlayedAt ?? entry.playedAt,
+                      }
+                    : s
+                )
+              );
+              setListeningHistory((prev) => {
+                const albumMap = new Map(albums.map((a) => [a.id, a]));
+                const mapped: ListeningHistoryEntry = {
+                  id: entry.id,
+                  songId: entry.songId,
+                  playedAt: entry.playedAt,
+                  playedSeconds: entry.playedSeconds,
+                  albumName: entry.albumName,
+                  song: mapServerSong(entry.song, albumMap),
+                };
+                return [mapped, ...prev.filter((item) => item.id !== mapped.id)];
+              });
+            }
+          })
+          .catch(() => {
+            // Non-fatal metric error
+          });
+      }
+    },
+    [albums]
+  );
 
   // Bind single shared HTMLAudioElement lifecycle events ONCE
   useEffect(() => {
@@ -531,11 +712,21 @@ export function MusicProvider({ children }: { children: React.ReactNode }) {
     if (page !== 'album-detail') {
       setSelectedAlbumId(null);
     }
+    if (page !== 'playlist-detail') {
+      setSelectedPlaylistId(null);
+    }
   }, []);
 
   const openAlbum = useCallback((albumId: string) => {
     setSelectedAlbumId(albumId);
+    setSelectedPlaylistId(null);
     setActivePage('album-detail');
+  }, []);
+
+  const openPlaylist = useCallback((playlistId: string) => {
+    setSelectedPlaylistId(playlistId);
+    setSelectedAlbumId(null);
+    setActivePage('playlist-detail');
   }, []);
 
   const getAlbumById = useCallback(
@@ -551,11 +742,351 @@ export function MusicProvider({ children }: { children: React.ReactNode }) {
     [songs]
   );
 
-  const toggleLikeSong = useCallback((songId: string) => {
-    setLikedSongIds((prev) =>
-      prev.includes(songId) ? prev.filter((id) => id !== songId) : [...prev, songId]
-    );
+  const toggleLikeSong = useCallback(
+    async (songId: string) => {
+      const alreadyLiked = favoriteEntries.some((f) => f.songId === songId);
+      try {
+        if (alreadyLiked) {
+          await apiRequest(`/favorites/${songId}`, { method: 'DELETE' });
+          setFavoriteEntries((prev) => prev.filter((f) => f.songId !== songId));
+          showToast({ type: 'info', title: 'Đã bỏ khỏi bài hát yêu thích' });
+        } else {
+          const created = await apiRequest<ServerFavoriteDto>(`/favorites/${songId}`, {
+            method: 'POST',
+          });
+          setFavoriteEntries((prev) => [
+            { id: created.id, songId: created.songId, favoritedAt: created.favoritedAt },
+            ...prev.filter((f) => f.songId !== songId),
+          ]);
+          showToast({ type: 'success', title: 'Đã thêm vào bài hát yêu thích' });
+        }
+      } catch (err) {
+        showToast({
+          type: 'error',
+          title: 'Không thể cập nhật yêu thích',
+          message: err instanceof ApiError ? err.message : undefined,
+        });
+      }
+    },
+    [favoriteEntries, showToast]
+  );
+
+  // Playlist Management (Phase 5)
+  const getPlaylistById = useCallback(
+    (playlistId: string | null) => {
+      if (!playlistId) return undefined;
+      return playlists.find((p) => p.id === playlistId);
+    },
+    [playlists]
+  );
+
+  const getSongsByPlaylist = useCallback(
+    (playlistId: string) => {
+      const pl = playlists.find((p) => p.id === playlistId);
+      if (!pl) return [];
+      const songMap = new Map(songs.map((s) => [s.id, s]));
+      return pl.songIds.map((id) => songMap.get(id)).filter((s): s is Song => Boolean(s));
+    },
+    [playlists, songs]
+  );
+
+  const createPlaylist = useCallback(
+    async (input: CreatePlaylistInput): Promise<Playlist | null> => {
+      try {
+        const created = await apiRequest<ServerPlaylistDto>('/playlists', {
+          method: 'POST',
+          body: {
+            name: input.name.trim(),
+            description: input.description.trim(),
+            coverPath: input.coverPath ?? null,
+            accentColor: input.accentColor ?? currentUser?.preferences.accentColor ?? '#1DB954',
+            ...(input.songId ? { songId: input.songId } : {}),
+          },
+        });
+        const mapped = mapServerPlaylist(created, playlists.length);
+        setPlaylists((prev) => [mapped, ...prev]);
+        showToast({
+          type: 'success',
+          title: `Đã tạo playlist "${mapped.name}"`,
+          message: input.songId ? 'Đã thêm bài hát vào playlist mới.' : undefined,
+        });
+        return mapped;
+      } catch (err) {
+        showToast({
+          type: 'error',
+          title: 'Không thể tạo playlist',
+          message: err instanceof ApiError ? err.message : undefined,
+        });
+        return null;
+      }
+    },
+    [currentUser?.preferences.accentColor, playlists.length, showToast]
+  );
+
+  const updatePlaylist = useCallback(
+    async (playlistId: string, input: Partial<CreatePlaylistInput>) => {
+      try {
+        const updated = await apiRequest<ServerPlaylistDto>(`/playlists/${playlistId}`, {
+          method: 'PATCH',
+          body: {
+            ...(input.name !== undefined ? { name: input.name.trim() } : {}),
+            ...(input.description !== undefined ? { description: input.description.trim() } : {}),
+            ...(input.coverPath !== undefined ? { coverPath: input.coverPath } : {}),
+            ...(input.accentColor !== undefined ? { accentColor: input.accentColor } : {}),
+          },
+        });
+        setPlaylists((prev) =>
+          prev.map((p, idx) => (p.id === playlistId ? mapServerPlaylist(updated, idx) : p))
+        );
+        showToast({ type: 'success', title: `Đã cập nhật playlist "${updated.name}"` });
+      } catch (err) {
+        showToast({
+          type: 'error',
+          title: 'Không thể cập nhật playlist',
+          message: err instanceof ApiError ? err.message : undefined,
+        });
+      }
+    },
+    [showToast]
+  );
+
+  const deletePlaylist = useCallback(
+    async (playlistId: string) => {
+      try {
+        const target = playlists.find((p) => p.id === playlistId);
+        await apiRequest(`/playlists/${playlistId}`, { method: 'DELETE' });
+        setPlaylists((prev) => prev.filter((p) => p.id !== playlistId));
+        setShareLinks((prev) => prev.filter((s) => s.playlistId !== playlistId));
+        if (selectedPlaylistId === playlistId) {
+          setSelectedPlaylistId(null);
+          setActivePage('playlists');
+        }
+        showToast({
+          type: 'info',
+          title: `Đã xóa playlist "${target?.name ?? ''}"`,
+          message: 'Các bài hát gốc trong thư viện vẫn được giữ nguyên.',
+        });
+      } catch (err) {
+        showToast({
+          type: 'error',
+          title: 'Không thể xóa playlist',
+          message: err instanceof ApiError ? err.message : undefined,
+        });
+      }
+    },
+    [playlists, selectedPlaylistId, showToast]
+  );
+
+  const addSongToPlaylist = useCallback(
+    async (playlistId: string, songId: string): Promise<boolean> => {
+      try {
+        const updated = await apiRequest<ServerPlaylistDto>(`/playlists/${playlistId}/songs`, {
+          method: 'POST',
+          body: { songId },
+        });
+        setPlaylists((prev) =>
+          prev.map((p, idx) => (p.id === playlistId ? mapServerPlaylist(updated, idx) : p))
+        );
+        showToast({
+          type: 'success',
+          title: `Đã thêm vào playlist "${updated.name}"`,
+        });
+        return true;
+      } catch (err) {
+        showToast({
+          type: err instanceof ApiError && err.status === 409 ? 'warning' : 'error',
+          title:
+            err instanceof ApiError && err.status === 409
+              ? 'Bài hát đã có trong playlist'
+              : 'Không thể thêm bài hát',
+          message: err instanceof ApiError ? err.message : undefined,
+        });
+        return false;
+      }
+    },
+    [showToast]
+  );
+
+  const removeSongFromPlaylist = useCallback(
+    async (playlistId: string, songId: string) => {
+      try {
+        const updated = await apiRequest<ServerPlaylistDto>(
+          `/playlists/${playlistId}/songs/${songId}`,
+          { method: 'DELETE' }
+        );
+        setPlaylists((prev) =>
+          prev.map((p, idx) => (p.id === playlistId ? mapServerPlaylist(updated, idx) : p))
+        );
+        showToast({ type: 'info', title: 'Đã xóa bài hát khỏi playlist' });
+      } catch (err) {
+        showToast({
+          type: 'error',
+          title: 'Không thể xóa bài hát khỏi playlist',
+          message: err instanceof ApiError ? err.message : undefined,
+        });
+      }
+    },
+    [showToast]
+  );
+
+  const reorderPlaylistSongs = useCallback(
+    async (playlistId: string, songIds: string[]) => {
+      // Optimistic local reorder
+      setPlaylists((prev) =>
+        prev.map((p) => (p.id === playlistId ? { ...p, songIds } : p))
+      );
+      try {
+        const updated = await apiRequest<ServerPlaylistDto>(`/playlists/${playlistId}/reorder`, {
+          method: 'PATCH',
+          body: { songIds },
+        });
+        setPlaylists((prev) =>
+          prev.map((p, idx) => (p.id === playlistId ? mapServerPlaylist(updated, idx) : p))
+        );
+      } catch (err) {
+        showToast({
+          type: 'error',
+          title: 'Không thể lưu thứ tự playlist',
+          message: err instanceof ApiError ? err.message : undefined,
+        });
+        void loadLibrary();
+      }
+    },
+    [loadLibrary, showToast]
+  );
+
+  // Listening History (Phase 5)
+  const refreshHistory = useCallback(async () => {
+    try {
+      const historyDtos = await apiRequest<ServerHistoryEntryDto[]>('/history?limit=50');
+      const albumMap = new Map(albums.map((a) => [a.id, a]));
+      setListeningHistory(
+        historyDtos.map((h) => ({
+          id: h.id,
+          songId: h.songId,
+          playedAt: h.playedAt,
+          playedSeconds: h.playedSeconds,
+          albumName: h.albumName,
+          song: mapServerSong(h.song, albumMap),
+        }))
+      );
+    } catch {
+      // Ignore silent refresh errors
+    }
+  }, [albums]);
+
+  const deleteHistoryEntry = useCallback(
+    async (entryId: string) => {
+      try {
+        await apiRequest(`/history/${entryId}`, { method: 'DELETE' });
+        setListeningHistory((prev) => prev.filter((item) => item.id !== entryId));
+        showToast({ type: 'info', title: 'Đã xóa bản ghi khỏi lịch sử nghe' });
+      } catch (err) {
+        showToast({
+          type: 'error',
+          title: 'Không thể xóa lịch sử',
+          message: err instanceof ApiError ? err.message : undefined,
+        });
+      }
+    },
+    [showToast]
+  );
+
+  const clearListeningHistory = useCallback(async () => {
+    try {
+      await apiRequest('/history', { method: 'DELETE' });
+      setListeningHistory([]);
+      showToast({ type: 'info', title: 'Đã xóa toàn bộ lịch sử nghe của bạn' });
+    } catch (err) {
+      showToast({
+        type: 'error',
+        title: 'Không thể xóa lịch sử nghe',
+        message: err instanceof ApiError ? err.message : undefined,
+      });
+    }
+  }, [showToast]);
+
+  // Music Sharing (Phase 5)
+  const refreshShareLinks = useCallback(async () => {
+    try {
+      const links = await apiRequest<ShareLinkItem[]>('/shares');
+      setShareLinks(links);
+    } catch {
+      // Ignore silent refresh errors
+    }
   }, []);
+
+  const createShareLink = useCallback(
+    async (input: CreateShareInput): Promise<ShareLinkItem | null> => {
+      try {
+        const created = await apiRequest<ShareLinkItem>('/shares', {
+          method: 'POST',
+          body: input,
+        });
+        setShareLinks((prev) => [created, ...prev]);
+        showToast({ type: 'success', title: 'Đã tạo liên kết chia sẻ' });
+        return created;
+      } catch (err) {
+        showToast({
+          type: 'error',
+          title: 'Không thể tạo liên kết chia sẻ',
+          message: err instanceof ApiError ? err.message : undefined,
+        });
+        return null;
+      }
+    },
+    [showToast]
+  );
+
+  const toggleShareLink = useCallback(
+    async (shareId: string, isActive: boolean) => {
+      try {
+        await apiRequest(`/shares/${shareId}`, {
+          method: 'PATCH',
+          body: { isActive },
+        });
+        setShareLinks((prev) =>
+          prev.map((link) => (link.id === shareId ? { ...link, isActive } : link))
+        );
+        showToast({
+          type: 'info',
+          title: isActive ? 'Đã bật liên kết chia sẻ' : 'Đã tạm tắt liên kết chia sẻ',
+        });
+      } catch (err) {
+        showToast({
+          type: 'error',
+          title: 'Không thể cập nhật liên kết chia sẻ',
+          message: err instanceof ApiError ? err.message : undefined,
+        });
+      }
+    },
+    [showToast]
+  );
+
+  const revokeShareLink = useCallback(
+    async (shareId: string) => {
+      try {
+        const res = await apiRequest<{ revokedAt: string }>(`/shares/${shareId}`, {
+          method: 'DELETE',
+        });
+        setShareLinks((prev) =>
+          prev.map((link) =>
+            link.id === shareId
+              ? { ...link, isActive: false, revokedAt: res.revokedAt }
+              : link
+          )
+        );
+        showToast({ type: 'info', title: 'Đã thu hồi liên kết chia sẻ' });
+      } catch (err) {
+        showToast({
+          type: 'error',
+          title: 'Không thể thu hồi liên kết',
+          message: err instanceof ApiError ? err.message : undefined,
+        });
+      }
+    },
+    [showToast]
+  );
 
   const createAlbum = useCallback(
     async (input: CreateAlbumInput): Promise<Album | null> => {
@@ -869,6 +1400,55 @@ export function MusicProvider({ children }: { children: React.ReactNode }) {
     [showToast, songs, startAudioForSong]
   );
 
+  const playPlaylist = useCallback(
+    (playlistId: string, shuffle = false) => {
+      const plSongs = getSongsByPlaylist(playlistId);
+      if (plSongs.length === 0) {
+        showToast({
+          type: 'warning',
+          title: 'Playlist chưa có bài hát',
+          message: 'Hãy thêm bài hát vào playlist này để phát.',
+        });
+        return;
+      }
+      const ids = plSongs.map((s) => s.id);
+      setOriginalQueueIds(ids);
+      setIsShuffle(shuffle);
+      const ordered = shuffle ? shuffleQueueKeepingCurrent(ids, null) : ids;
+      setQueueIds(ordered);
+      const firstSong = plSongs.find((s) => s.id === ordered[0]) ?? plSongs[0];
+      setCurrentSongId(firstSong.id);
+      void startAudioForSong(firstSong);
+    },
+    [getSongsByPlaylist, showToast, startAudioForSong]
+  );
+
+  const addPlaylistToQueue = useCallback(
+    (playlistId: string) => {
+      const pl = playlists.find((p) => p.id === playlistId);
+      const plSongs = getSongsByPlaylist(playlistId);
+      if (plSongs.length === 0) {
+        showToast({ type: 'warning', title: 'Playlist chưa có bài hát nào' });
+        return;
+      }
+      const idsToAdd = plSongs.map((s) => s.id);
+      setQueueIds((prev) => {
+        const existing = new Set(prev);
+        return [...prev, ...idsToAdd.filter((id) => !existing.has(id))];
+      });
+      setOriginalQueueIds((prev) => {
+        const existing = new Set(prev);
+        return [...prev, ...idsToAdd.filter((id) => !existing.has(id))];
+      });
+      showToast({
+        type: 'info',
+        title: `Đã thêm playlist "${pl?.name ?? ''}" vào hàng đợi`,
+        message: `${plSongs.length} bài hát`,
+      });
+    },
+    [getSongsByPlaylist, playlists, showToast]
+  );
+
   const togglePlay = useCallback(() => {
     if (!currentSong) {
       const first = songs.find((s) => s.hasAudioFile) ?? songs[0];
@@ -1032,16 +1612,20 @@ export function MusicProvider({ children }: { children: React.ReactNode }) {
   const value: MusicContextValue = {
     activePage,
     selectedAlbumId,
+    selectedPlaylistId,
     globalSearchQuery,
     setGlobalSearchQuery,
     navigateTo,
     openAlbum,
+    openPlaylist,
     isLibraryLoading,
     albums,
     allSongs,
     songs,
     deletedSongs,
     likedSongIds,
+    favoriteEntries,
+    favoriteSongs,
     toggleLikeSong,
     getAlbumById,
     getSongsByAlbum,
@@ -1053,6 +1637,26 @@ export function MusicProvider({ children }: { children: React.ReactNode }) {
     deleteSong,
     registerUploadedSong,
     addMockSongsToSession,
+    playlists,
+    getPlaylistById,
+    getSongsByPlaylist,
+    createPlaylist,
+    updatePlaylist,
+    deletePlaylist,
+    addSongToPlaylist,
+    removeSongFromPlaylist,
+    reorderPlaylistSongs,
+    playPlaylist,
+    addPlaylistToQueue,
+    listeningHistory,
+    refreshHistory,
+    deleteHistoryEntry,
+    clearListeningHistory,
+    shareLinks,
+    refreshShareLinks,
+    createShareLink,
+    toggleShareLink,
+    revokeShareLink,
     restoreSong,
     restoreAllDeletedSongs,
     permanentlyDeleteSong,

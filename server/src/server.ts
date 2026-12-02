@@ -7,9 +7,9 @@ const app = createApp();
 
 await getStorage().ensureDirectories();
 
-const server = app.listen(env.PORT, () => {
+const server = app.listen(env.PORT, env.HOST, () => {
   console.log(
-    `[my-music-server] Listening on http://localhost:${env.PORT} (${env.NODE_ENV}) | storage=${getStorage().getRootDir()}`
+    `[my-music-server] Listening on http://${env.HOST}:${env.PORT} (${env.NODE_ENV}) | storage=${getStorage().getRootDir()}`
   );
 });
 

@@ -42,13 +42,14 @@ export function LoginPage() {
   };
 
   return (
-    <div className="relative flex min-h-full w-full items-center justify-center overflow-y-auto bg-[#121212] px-4 py-8 text-white">
+    <div className="relative h-full w-full overflow-y-auto bg-[#121212] px-4 py-8 text-white">
       {/* Subtle ambient glow */}
       <div className="pointer-events-none fixed inset-0 overflow-hidden">
         <div className="absolute -top-32 left-1/2 h-96 w-96 -translate-x-1/2 rounded-full bg-[#1DB954]/15 blur-[120px]" />
       </div>
 
-      <div className="relative z-10 w-full max-w-md space-y-5">
+      <div className="relative z-10 flex min-h-full w-full items-center justify-center">
+        <div className="w-full max-w-md space-y-5">
         {/* Brand Header */}
         <div className="text-center">
           <div className="mx-auto mb-3.5 flex h-14 w-14 items-center justify-center rounded-2xl bg-[#1DB954] text-black shadow-lg shadow-[#1DB954]/20">
@@ -143,10 +144,11 @@ export function LoginPage() {
           </p>
         </div>
 
-        {/* Demo Accounts Box */}
+        {/* Demo Accounts Box — strictly hidden in production builds */}
+        {import.meta.env.DEV && (
         <div className="rounded-2xl border border-white/10 bg-[#181818]/90 p-4">
           <p className="mb-2.5 text-xs font-semibold tracking-wider text-[#B3B3B3] uppercase">
-            Tài khoản mẫu có sẵn (Phase 1)
+            Tài khoản mẫu (Chỉ hiển thị ở môi trường Development)
           </p>
           <div className="space-y-2">
             {MOCK_USER_ACCOUNTS.map((acc) => {
@@ -200,6 +202,8 @@ export function LoginPage() {
               );
             })}
           </div>
+        </div>
+        )}
         </div>
       </div>
     </div>

@@ -1,0 +1,78 @@
+# ==============================================================================
+# My Music — Caddy 2 Production Reverse Proxy & Automatic HTTPS (Phase 7)
+#
+# Features:
+#   - Automatic Let's Encrypt TLS certificate issuance & renewal (0 USD)
+#   - Automatic HTTP (80) -> HTTPS (443) redirect when APP_DOMAIN is a domain
+#   - Strict security headers + SPA-compatible Content-Security-Policy
+#   - Native WebSocket upgrade support & unbuffered HTTP Range 206 streaming
+#   - Safe access log rotation (10MB x 5 files)
+# ==============================================================================
+
+{
+    email {$ACME_EMAIL:admin@example.com}
+}
+
+{$APP_DOMAIN::80} {
+    # Access log with safe rotation (no request bodies or auth cookies logged)
+    log {
+        output file /data/logs/access.log {
+            roll_size 10mb
+            roll_keep 5
+            roll_keep_for 168h
+        }
+        format json
+    }
+
+    # Internal liveness probe for Docker HEALTHCHECK
+    handle /healthz {
+        respond "ok" 200
+    }
+
+    # Production Security Headers (tested compatible with React SPA & HTML5 Audio)
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
+        Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; font-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+        -Server
+        -X-Powered-By
+    }
+
+    # Audio streaming endpoints (HTTP Range 206 — disable buffering for instant seek)
+    @audio_stream {
+        path /api/songs/*/stream /api/shares/*/stream/*
+    }
+    handle @audio_stream {
+        reverse_proxy backend:3001 {
+            flush_interval -1
+            header_up X-Real-IP {remote_host}
+            header_up X-Forwarded-Proto {scheme}
+        }
+    }
+
+    # Backend REST API, Multi-file Upload & WebSocket-ready proxy
+    handle /api/* {
+        request_body {
+            max_size 512MB
+        }
+        reverse_proxy backend:3001 {
+            header_up X-Real-IP {remote_host}
+            header_up X-Forwarded-Proto {scheme}
+        }
+    }
+
+    # Static React + Vite SPA (supports /share/:token client-side routes)
+    handle {
+        root * /srv/www
+        encode zstd gzip
+
+        @hashed_assets path /assets/*
+        header @hashed_assets Cache-Control "public, max-age=31536000, immutable"
+
+        try_files {path} /index.html
+        file_server
+    }
+}

@@ -3,7 +3,7 @@ import { ToastProvider } from './contexts/ToastContext';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { MusicProvider } from './contexts/MusicContext';
 import { useMusic } from './hooks/useMusic';
-import type { Album, Song } from './types/music';
+import type { Album, Playlist, Song } from './types/music';
 import { Sidebar } from './components/Sidebar';
 import { Header } from './components/Header';
 import { MobileNav } from './components/MobileNav';
@@ -12,6 +12,9 @@ import { MobilePlayerScreen } from './components/MobilePlayerScreen';
 import { QueueDrawer } from './components/QueueDrawer';
 import { ToastContainer } from './components/ToastContainer';
 import { AlbumModal } from './components/AlbumModal';
+import { PlaylistModal } from './components/PlaylistModal';
+import { AddToPlaylistModal } from './components/AddToPlaylistModal';
+import { ShareModal, type ShareTarget } from './components/ShareModal';
 import { EditSongModal } from './components/EditSongModal';
 import { ConfirmModal } from './components/ConfirmModal';
 import { HomePage } from './pages/HomePage';
@@ -19,11 +22,22 @@ import { SearchPage } from './pages/SearchPage';
 import { SongsPage } from './pages/SongsPage';
 import { AlbumsPage } from './pages/AlbumsPage';
 import { AlbumDetailPage } from './pages/AlbumDetailPage';
+import { PlaylistsPage } from './pages/PlaylistsPage';
+import { PlaylistDetailPage } from './pages/PlaylistDetailPage';
+import { FavoritesPage } from './pages/FavoritesPage';
+import { HistoryPage } from './pages/HistoryPage';
+import { SharedViewPage } from './pages/SharedViewPage';
 import { UploadPage } from './pages/UploadPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { ProfilePage } from './pages/ProfilePage';
 import { AdminPage } from './pages/AdminPage';
 import { LoginPage } from './pages/LoginPage';
+
+function getShareTokenFromLocation(): string | null {
+  if (typeof window === 'undefined') return null;
+  const match = window.location.pathname.match(/^\/share\/([^/]+)\/?$/);
+  return match ? decodeURIComponent(match[1]) : null;
+}
 
 function AppShell() {
   const { isAdmin } = useAuth();
@@ -34,13 +48,16 @@ function AppShell() {
     createAlbum,
     updateAlbum,
     deleteAlbum,
+    createPlaylist,
+    updatePlaylist,
+    deletePlaylist,
     updateSong,
     deleteSong,
   } = useMusic();
 
-  // Enforce RBAC: non-admin users are never allowed on the admin route
+  // Enforce RBAC: non-admin users are never allowed on admin or upload routes
   useEffect(() => {
-    if (!isAdmin && activePage === 'admin') {
+    if (!isAdmin && (activePage === 'admin' || activePage === 'upload')) {
       navigateTo('home');
     }
   }, [activePage, isAdmin, navigateTo]);
@@ -49,11 +66,19 @@ function AppShell() {
   const [isAlbumModalOpen, setIsAlbumModalOpen] = useState(false);
   const [editingAlbum, setEditingAlbum] = useState<Album | null>(null);
 
+  // Playlist & Sharing Modal State (Phase 5)
+  const [isPlaylistModalOpen, setIsPlaylistModalOpen] = useState(false);
+  const [editingPlaylist, setEditingPlaylist] = useState<Playlist | null>(null);
+  const [playlistInitialSong, setPlaylistInitialSong] = useState<Song | null>(null);
+  const [addToPlaylistSong, setAddToPlaylistSong] = useState<Song | null>(null);
+  const [shareTarget, setShareTarget] = useState<ShareTarget | null>(null);
+
   // Song Edit Modal State
   const [editingSong, setEditingSong] = useState<Song | null>(null);
 
   // Delete Confirmation State
   const [deletingAlbum, setDeletingAlbum] = useState<Album | null>(null);
+  const [deletingPlaylist, setDeletingPlaylist] = useState<Playlist | null>(null);
   const [deletingSong, setDeletingSong] = useState<Song | null>(null);
 
   const openCreateAlbumModal = () => {
@@ -64,6 +89,36 @@ function AppShell() {
   const openEditAlbumModal = (album: Album) => {
     setEditingAlbum(album);
     setIsAlbumModalOpen(true);
+  };
+
+  const openCreatePlaylistModal = (initialSong?: Song | null) => {
+    setEditingPlaylist(null);
+    setPlaylistInitialSong(initialSong ?? null);
+    setIsPlaylistModalOpen(true);
+  };
+
+  const openEditPlaylistModal = (playlist: Playlist) => {
+    setEditingPlaylist(playlist);
+    setPlaylistInitialSong(null);
+    setIsPlaylistModalOpen(true);
+  };
+
+  const openShareSong = (song: Song) => {
+    setShareTarget({
+      type: 'SONG',
+      id: song.id,
+      title: song.title,
+      subtitle: song.artist,
+    });
+  };
+
+  const openSharePlaylist = (playlist: Playlist) => {
+    setShareTarget({
+      type: 'PLAYLIST',
+      id: playlist.id,
+      title: playlist.name,
+      subtitle: `${playlist.songCount} bài hát`,
+    });
   };
 
   const renderPage = () => {
@@ -77,6 +132,8 @@ function AppShell() {
           <SongsPage
             onEditSong={(song) => setEditingSong(song)}
             onDeleteSong={(song) => setDeletingSong(song)}
+            onAddToPlaylist={(song) => setAddToPlaylistSong(song)}
+            onShareSong={openShareSong}
           />
         );
       case 'albums':
@@ -94,10 +151,39 @@ function AppShell() {
             onDeleteAlbum={(album) => setDeletingAlbum(album)}
             onEditSong={(song) => setEditingSong(song)}
             onDeleteSong={(song) => setDeletingSong(song)}
+            onAddToPlaylist={(song) => setAddToPlaylistSong(song)}
+            onShareSong={openShareSong}
           />
         );
+      case 'playlists':
+        return (
+          <PlaylistsPage
+            onCreatePlaylist={() => openCreatePlaylistModal(null)}
+            onEditPlaylist={openEditPlaylistModal}
+            onDeletePlaylist={(pl) => setDeletingPlaylist(pl)}
+            onSharePlaylist={openSharePlaylist}
+          />
+        );
+      case 'playlist-detail':
+        return (
+          <PlaylistDetailPage
+            onEditPlaylist={openEditPlaylistModal}
+            onDeletePlaylist={(pl) => setDeletingPlaylist(pl)}
+            onSharePlaylist={openSharePlaylist}
+            onShareSong={openShareSong}
+          />
+        );
+      case 'favorites':
+        return (
+          <FavoritesPage
+            onAddToPlaylist={(song) => setAddToPlaylistSong(song)}
+            onShareSong={openShareSong}
+          />
+        );
+      case 'history':
+        return <HistoryPage onAddToPlaylist={(song) => setAddToPlaylistSong(song)} />;
       case 'upload':
-        return <UploadPage onOpenCreateAlbum={openCreateAlbumModal} />;
+        return isAdmin ? <UploadPage onOpenCreateAlbum={openCreateAlbumModal} /> : <HomePage />;
       case 'settings':
         return <SettingsPage />;
       case 'profile':
@@ -173,6 +259,46 @@ function AppShell() {
         confirmLabel="Xóa album"
       />
 
+      {/* Create / Edit Playlist Modal (Phase 5) */}
+      <PlaylistModal
+        isOpen={isPlaylistModalOpen}
+        onClose={() => {
+          setIsPlaylistModalOpen(false);
+          setPlaylistInitialSong(null);
+        }}
+        editingPlaylist={editingPlaylist}
+        initialSong={playlistInitialSong}
+        onSubmit={async (data) => {
+          if (editingPlaylist) {
+            await updatePlaylist(editingPlaylist.id, data);
+          } else {
+            await createPlaylist(data);
+          }
+        }}
+      />
+
+      {/* Add to Playlist Modal (Phase 5) */}
+      <AddToPlaylistModal
+        song={addToPlaylistSong}
+        onClose={() => setAddToPlaylistSong(null)}
+        onCreatePlaylistFromSong={(song) => openCreatePlaylistModal(song)}
+      />
+
+      {/* Share Song / Playlist Modal (Phase 5) */}
+      <ShareModal target={shareTarget} onClose={() => setShareTarget(null)} />
+
+      {/* Delete Playlist Confirmation */}
+      <ConfirmModal
+        isOpen={Boolean(deletingPlaylist)}
+        onClose={() => setDeletingPlaylist(null)}
+        onConfirm={() => {
+          if (deletingPlaylist) void deletePlaylist(deletingPlaylist.id);
+        }}
+        title="Xóa playlist?"
+        description={`Bạn có chắc chắn muốn xóa playlist "${deletingPlaylist?.name ?? ''}"? Các bài hát gốc trong kho nhạc sẽ KHÔNG bị xóa.`}
+        confirmLabel="Xóa playlist"
+      />
+
       {/* Delete Song Confirmation (Soft Delete for User - Business Rule #11) */}
       <ConfirmModal
         isOpen={Boolean(deletingSong)}
@@ -190,6 +316,17 @@ function AppShell() {
 
 function AuthGate() {
   const { isAuthenticated, isAuthLoading } = useAuth();
+  const shareToken = getShareTokenFromLocation();
+
+  // Public share links (/share/:token) are accessible without logging in
+  if (shareToken) {
+    return (
+      <>
+        <SharedViewPage token={shareToken} />
+        <ToastContainer />
+      </>
+    );
+  }
 
   if (isAuthLoading) {
     return (

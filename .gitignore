@@ -12,11 +12,13 @@ server/.pgdata-test/
 # Environment variables
 .env
 .env.local
+.env.production
 .env.*.local
 server/.env
 server/.env.local
 client/.env
 client/.env.local
+*.dump
 
 # Database & Local Storage (protect personal music files)
 database/*.sqlite
