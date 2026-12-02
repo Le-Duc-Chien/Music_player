@@ -14,7 +14,14 @@ async function hashPassword(plain: string): Promise<string> {
 }
 
 async function main() {
-  console.log('[seed] Seeding My Music PostgreSQL database...');
+  if (process.env.NODE_ENV === 'production') {
+    console.error(
+      '[seed] ABORTED: Default development seed accounts are strictly forbidden in NODE_ENV=production.'
+    );
+    process.exit(1);
+  }
+
+  console.log('[seed] Seeding My Music PostgreSQL database (development/test only)...');
 
   // 1. Seed Users (Admin + 2 Members)
   const adminPasswordHash = await hashPassword('admin123');

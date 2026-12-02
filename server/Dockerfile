@@ -1,9 +1,11 @@
 # ==============================================================================
-# My Music Backend — Production Multi-Stage Dockerfile (ARM64 & AMD64)
-# Runs as non-root user (uid 1001) with zero dev dependencies or source exposure
+# My Music Backend — Hardened Multi-Stage Dockerfile (ARM64 & AMD64)
+# - Pinned base image (node:22.14-alpine)
+# - Dedicated 'migrator' stage with locked Prisma CLI (ZERO runtime npx downloads)
+# - Production 'runner' stage runs as non-root uid 1001 with zero dev dependencies
 # ==============================================================================
 
-FROM node:22-alpine AS deps
+FROM node:22.14-alpine AS deps
 WORKDIR /app
 RUN apk add --no-cache openssl
 COPY package.json package-lock.json ./
@@ -13,16 +15,26 @@ RUN npm ci
 FROM deps AS builder
 COPY tsconfig.json ./
 COPY src ./src
-RUN npx prisma generate && npm run build
+COPY scripts ./scripts
+RUN ./node_modules/.bin/prisma generate && npm run build
 
-FROM node:22-alpine AS prod-deps
+# Dedicated migration image (uses locked local Prisma CLI, never downloads from npm at runtime)
+FROM deps AS migrator
+RUN addgroup -g 1001 -S mymusic && adduser -u 1001 -S mymusic -G mymusic \
+    && chown -R mymusic:mymusic /app
+USER mymusic
+ENTRYPOINT ["./node_modules/.bin/prisma"]
+CMD ["migrate", "deploy"]
+
+FROM node:22.14-alpine AS prod-deps
 WORKDIR /app
 RUN apk add --no-cache openssl
 COPY package.json package-lock.json ./
 COPY prisma ./prisma
-RUN npm ci --omit=dev && npx prisma generate
+RUN npm ci --omit=dev
+COPY --from=builder /app/node_modules/.prisma ./node_modules/.prisma
 
-FROM node:22-alpine AS runner
+FROM node:22.14-alpine AS runner
 WORKDIR /app
 
 ENV NODE_ENV=production

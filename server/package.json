@@ -26,7 +26,7 @@
     "helmet": "^8.1.0",
     "multer": "^2.5.0",
     "music-metadata": "^13.0.3",
-    "zod": "^3.24.2"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/cookie-parser": "^1.4.8",
@@ -40,6 +40,6 @@
     "supertest": "^7.1.0",
     "tsx": "^4.19.3",
     "typescript": "^5.8.2",
-    "vitest": "^3.1.1"
+    "vitest": "^5.1.2"
   }
 }

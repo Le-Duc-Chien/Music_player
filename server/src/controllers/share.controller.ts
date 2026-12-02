@@ -3,12 +3,14 @@ import { getStorage } from '../storage/storage.factory.js';
 import { shareService } from '../services/share.service.js';
 import { parseSingleByteRange } from '../utils/httpRange.js';
 import { sendError, sendSuccess } from '../utils/response.js';
+import { acquireStreamSlot } from '../utils/streamLimiter.js';
 import { createShareSchema, updateShareSchema } from '../validators/share.validator.js';
 
 export const shareController = {
   async listMine(req: Request, res: Response, next: NextFunction) {
     try {
-      const links = await shareService.listMine(req.user!);
+      const scope = req.query.scope === 'all' ? 'all' : 'mine';
+      const links = await shareService.listLinks(req.user!, scope);
       return sendSuccess(res, links);
     } catch (err) {
       return next(err);
@@ -65,6 +67,16 @@ export const shareController = {
         return sendError(res, 416, 'RANGE_NOT_SATISFIABLE', 'File âm thanh rỗng.');
       }
 
+      const releaseSlot = acquireStreamSlot(req.ip ?? 'unknown');
+      if (!releaseSlot) {
+        return sendError(
+          res,
+          429,
+          'TOO_MANY_STREAMS',
+          'Quá nhiều luồng phát nhạc đồng thời. Vui lòng thử lại sau giây lát.'
+        );
+      }
+
       const storage = getStorage();
       const rangeHeader = req.headers.range;
 
@@ -78,6 +90,7 @@ export const shareController = {
       if (rangeHeader) {
         const parsed = parseSingleByteRange(rangeHeader, size);
         if (parsed.kind === 'invalid') {
+          releaseSlot();
           res.setHeader('Content-Range', `bytes */${size}`);
           return sendError(res, 416, 'RANGE_NOT_SATISFIABLE', 'Phạm vi byte yêu cầu không hợp lệ.');
         }
@@ -93,12 +106,14 @@ export const shareController = {
 
       const stream = storage.createReadStream(storageKey, { start, end });
       const cleanup = () => {
+        releaseSlot();
         if (!stream.destroyed) {
           stream.destroy();
         }
       };
       req.on('aborted', cleanup);
       res.on('close', cleanup);
+      res.on('finish', cleanup);
 
       stream.on('error', () => {
         cleanup();
@@ -123,7 +138,8 @@ export const shareController = {
         String(req.params.songId)
       );
       res.setHeader('Content-Type', mime);
-      res.setHeader('Cache-Control', 'public, max-age=300');
+      // FIND-016: Do not cache public share covers so revocation takes effect immediately
+      res.setHeader('Cache-Control', 'private, no-store');
       return res.status(200).send(buffer);
     } catch (err) {
       return next(err);

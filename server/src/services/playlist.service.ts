@@ -6,6 +6,7 @@ import {
   ForbiddenError,
   NotFoundError,
 } from '../utils/errors.js';
+import { validateDataUriImage } from '../utils/fileValidation.js';
 import { serializeSong } from '../utils/serializers.js';
 import type { SafeUser } from '../types/express.js';
 
@@ -138,6 +139,11 @@ export const playlistService = {
       songId?: string;
     }
   ): Promise<PlaylistDto> {
+    const validatedCover =
+      data.coverPath && data.coverPath.trim() !== ''
+        ? await validateDataUriImage(data.coverPath)
+        : null;
+
     if (data.songId) {
       const song = await prisma.song.findUnique({ where: { id: data.songId } });
       if (!song || song.isDeleted) {
@@ -150,7 +156,7 @@ export const playlistService = {
         data: {
           name: data.name,
           description: data.description ?? '',
-          coverPath: data.coverPath ?? null,
+          coverPath: validatedCover,
           accentColor: data.accentColor ?? '#1DB954',
           ownerId: actor.id,
         },
@@ -190,12 +196,20 @@ export const playlistService = {
       throw new ForbiddenError('Bạn không có quyền chỉnh sửa playlist này.');
     }
 
+    let validatedCover: string | null | undefined = undefined;
+    if (data.coverPath !== undefined) {
+      validatedCover =
+        data.coverPath && data.coverPath.trim() !== ''
+          ? await validateDataUriImage(data.coverPath)
+          : null;
+    }
+
     await prisma.playlist.update({
       where: { id: playlistId },
       data: {
         ...(data.name !== undefined ? { name: data.name } : {}),
         ...(data.description !== undefined ? { description: data.description } : {}),
-        ...(data.coverPath !== undefined ? { coverPath: data.coverPath } : {}),
+        ...(validatedCover !== undefined ? { coverPath: validatedCover } : {}),
         ...(data.accentColor !== undefined ? { accentColor: data.accentColor } : {}),
       },
     });

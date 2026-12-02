@@ -1,12 +1,11 @@
 # ==============================================================================
-# My Music — Caddy 2 Production Reverse Proxy & Automatic HTTPS (Phase 7)
+# My Music — Hardened Caddy 2 Production Reverse Proxy & Automatic HTTPS
 #
-# Features:
-#   - Automatic Let's Encrypt TLS certificate issuance & renewal (0 USD)
-#   - Automatic HTTP (80) -> HTTPS (443) redirect when APP_DOMAIN is a domain
+# Security Remediation Updates (FIND-007, FIND-018):
+#   - Redacts share tokens in /api/shares/* and /share/* URIs before writing access logs
+#   - Route-scoped request_body limits: 512MB ONLY for /api/songs/upload*, 4MB for all other /api/*
 #   - Strict security headers + SPA-compatible Content-Security-Policy
-#   - Native WebSocket upgrade support & unbuffered HTTP Range 206 streaming
-#   - Safe access log rotation (10MB x 5 files)
+#   - Unbuffered HTTP Range 206 streaming
 # ==============================================================================
 
 {
@@ -14,14 +13,21 @@
 }
 
 {$APP_DOMAIN::80} {
-    # Access log with safe rotation (no request bodies or auth cookies logged)
+    # Access log with rotation & automatic redaction of share tokens (FIND-007)
     log {
         output file /data/logs/access.log {
             roll_size 10mb
             roll_keep 5
             roll_keep_for 168h
         }
-        format json
+        format filter {
+            wrap json
+            fields {
+                request>uri regexp_replace (/api/shares/|/share/)([A-Za-z0-9_-]{16,}) "${1}[REDACTED]"
+                request>headers>Cookie delete
+                request>headers>Authorization delete
+            }
+        }
     }
 
     # Internal liveness probe for Docker HEALTHCHECK
@@ -29,9 +35,11 @@
         respond "ok" 200
     }
 
-    # Production Security Headers (tested compatible with React SPA & HTML5 Audio)
+    # Production Security Headers (HSTS only on HTTPS requests — FIND-018)
+    @https_only protocol https
+    header @https_only Strict-Transport-Security "max-age=31536000; includeSubDomains"
+
     header {
-        Strict-Transport-Security "max-age=31536000; includeSubDomains"
         X-Content-Type-Options "nosniff"
         X-Frame-Options "DENY"
         Referrer-Policy "strict-origin-when-cross-origin"
@@ -53,10 +61,24 @@
         }
     }
 
-    # Backend REST API, Multi-file Upload & WebSocket-ready proxy
-    handle /api/* {
+    # Dedicated upload body limit (512MB ONLY for upload endpoints — FIND-018)
+    @audio_upload {
+        path /api/songs/upload /api/songs/upload/batch /api/songs/*/cover
+    }
+    handle @audio_upload {
         request_body {
             max_size 512MB
+        }
+        reverse_proxy backend:3001 {
+            header_up X-Real-IP {remote_host}
+            header_up X-Forwarded-Proto {scheme}
+        }
+    }
+
+    # Standard REST API endpoints (strictly capped at 4MB — FIND-018)
+    handle /api/* {
+        request_body {
+            max_size 4MB
         }
         reverse_proxy backend:3001 {
             header_up X-Real-IP {remote_host}

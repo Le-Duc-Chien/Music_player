@@ -40,6 +40,12 @@ export function errorHandler(err: unknown, _req: Request, res: Response, _next: 
     if (err.code === 'P2025') {
       return sendError(res, 404, 'NOT_FOUND', 'Requested resource was not found');
     }
+    if (err.code === 'P2023') {
+      return sendError(res, 400, 'BAD_REQUEST', 'Invalid identifier format');
+    }
+    if (err.code === 'P2000') {
+      return sendError(res, 400, 'VALIDATION_ERROR', 'Input value exceeds maximum allowed length');
+    }
   }
 
   if (!env.isTest) {

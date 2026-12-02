@@ -9,7 +9,7 @@ export const createSongSchema = z.object({
   format: z.nativeEnum(AudioFormat).optional().default(AudioFormat.MP3),
   fileName: z.string().trim().max(255).optional().default(''),
   fileSize: z.number().int().min(0).optional().default(0),
-  coverPath: z.string().max(2_000_000).nullable().optional(),
+  coverPath: z.string().max(360_000).nullable().optional(),
 });
 
 export const updateSongSchema = z.object({
@@ -18,7 +18,13 @@ export const updateSongSchema = z.object({
   albumId: z.string().uuid('albumId phải là UUID hợp lệ').nullable().optional(),
   duration: z.number().int().min(0).max(86400).optional(),
   format: z.nativeEnum(AudioFormat).optional(),
-  coverPath: z.string().max(2_000_000).nullable().optional(),
+  coverPath: z.string().max(360_000).nullable().optional(),
+});
+
+export const uploadMetadataOverrideSchema = z.object({
+  title: z.string().trim().min(1).max(200).optional(),
+  artist: z.string().trim().min(1).max(200).optional(),
+  albumId: z.string().uuid('albumId phải là UUID hợp lệ').nullable().optional(),
 });
 
 export const listSongsQuerySchema = z.object({

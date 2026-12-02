@@ -11,7 +11,7 @@ export const createPlaylistSchema = z.object({
     .min(1, 'Tên playlist không được để trống.')
     .max(150, 'Tên playlist tối đa 150 ký tự.'),
   description: z.string().trim().max(1000).optional().default(''),
-  coverPath: z.string().max(2_000_000).nullable().optional(),
+  coverPath: z.string().max(360_000).nullable().optional(),
   accentColor: hexColorSchema.optional().default('#1DB954'),
   songId: z.string().uuid('ID bài hát không hợp lệ.').optional(),
 });
@@ -19,7 +19,7 @@ export const createPlaylistSchema = z.object({
 export const updatePlaylistSchema = z.object({
   name: z.string().trim().min(1, 'Tên playlist không được để trống.').max(150).optional(),
   description: z.string().trim().max(1000).optional(),
-  coverPath: z.string().max(2_000_000).nullable().optional(),
+  coverPath: z.string().max(360_000).nullable().optional(),
   accentColor: hexColorSchema.optional(),
 });
 

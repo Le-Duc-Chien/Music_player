@@ -1,12 +1,9 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# My Music — Cloud-Only DuckDNS Dynamic DNS Updater (0 USD)
+# My Music — Cloud-Only DuckDNS Dynamic DNS Updater (0 USD — Hardened FIND-015)
 #
-# Runs via cron on the Oracle Cloud VM itself (ZERO dependency on user's PC).
-# Reads DUCKDNS_SUBDOMAIN and DUCKDNS_TOKEN from .env.production (chmod 600).
-#
-# Cron example (every 5 minutes):
-#   */5 * * * * /srv/mymusic/app/scripts/duckdns-update.sh >> /var/log/mymusic-duckdns.log 2>&1
+# Passes URL via curl stdin (-K -) so DUCKDNS_TOKEN NEVER appears in `ps aux`
+# or `/proc/<pid>/cmdline`.
 # ==============================================================================
 
 set -euo pipefail
@@ -30,8 +27,8 @@ if [[ -z "${DUCKDNS_SUBDOMAIN:-}" || -z "${DUCKDNS_TOKEN:-}" ]]; then
   exit 1
 fi
 
-# Never echo the token in logs
-RESPONSE="$(curl -fsS --max-time 15 "https://www.duckdns.org/update?domains=${DUCKDNS_SUBDOMAIN}&token=${DUCKDNS_TOKEN}&ip=")"
+# Pass URL via stdin (-K -) so token is never exposed in process arguments (FIND-015)
+RESPONSE="$(printf 'url = "https://www.duckdns.org/update?domains=%s&token=%s&ip="\n' "$DUCKDNS_SUBDOMAIN" "$DUCKDNS_TOKEN" | curl -fsS --max-time 15 -K -)"
 
 if [[ "$RESPONSE" == "OK" ]]; then
   echo "[duckdns] $(date -Is) OK — ${DUCKDNS_SUBDOMAIN}.duckdns.org updated."

@@ -3,11 +3,14 @@ import { UserRole, UserStatus } from '@prisma/client';
 import { prisma } from '../config/prisma.js';
 import { env } from '../config/env.js';
 import { sha256, timingSafeEqualHex } from '../utils/crypto.js';
-import { ForbiddenError, UnauthorizedError } from '../utils/errors.js';
+import { AppError, ForbiddenError, UnauthorizedError } from '../utils/errors.js';
 import { serializeUser } from '../utils/serializers.js';
+import { logSecurityEvent } from '../utils/securityLog.js';
 
 export const SESSION_COOKIE_NAME = 'mymusic_session';
 export const CSRF_COOKIE_NAME = 'mymusic_csrf';
+
+const LAST_ACTIVE_TOUCH_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes
 
 export function setAuthCookies(
   res: Response,
@@ -50,7 +53,12 @@ export function clearAuthCookies(res: Response) {
   });
 }
 
-export async function requireAuth(req: Request, res: Response, next: NextFunction) {
+async function authenticateSession(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+  options: { allowMfaPending: boolean }
+) {
   try {
     const rawToken = req.cookies?.[SESSION_COOKIE_NAME];
     if (!rawToken || typeof rawToken !== 'string') {
@@ -68,10 +76,25 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
       return next(new UnauthorizedError('Phiên đăng nhập không hợp lệ.'));
     }
 
-    if (session.expiresAt.getTime() <= Date.now()) {
+    const now = Date.now();
+    if (session.expiresAt.getTime() <= now) {
       await prisma.session.delete({ where: { id: session.id } }).catch(() => {});
       clearAuthCookies(res);
       return next(new UnauthorizedError('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.'));
+    }
+
+    // Idle timeout enforcement (FIND-008)
+    const idleHours =
+      session.user.role === UserRole.ADMIN
+        ? env.ADMIN_IDLE_TIMEOUT_HOURS
+        : env.SESSION_IDLE_TIMEOUT_HOURS;
+    const idleTimeoutMs = idleHours * 60 * 60 * 1000;
+    if (now - session.lastActiveAt.getTime() > idleTimeoutMs) {
+      await prisma.session.delete({ where: { id: session.id } }).catch(() => {});
+      clearAuthCookies(res);
+      return next(
+        new UnauthorizedError('Phiên đăng nhập đã hết hạn do không hoạt động. Vui lòng đăng nhập lại.')
+      );
     }
 
     if (session.user.status !== UserStatus.ACTIVE) {
@@ -80,18 +103,62 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
       return next(new ForbiddenError('Tài khoản của bạn đã bị vô hiệu hóa.'));
     }
 
+    // Block MFA-pending sessions from calling any regular API (FIND-001)
+    if (session.mfaPending && !options.allowMfaPending) {
+      return next(
+        new AppError(403, 'MFA_REQUIRED', 'Vui lòng hoàn tất xác thực hai lớp (MFA) để tiếp tục.')
+      );
+    }
+
+    // Enforce mandatory MFA enrollment for ADMIN when ADMIN_REQUIRE_MFA is enabled
+    if (
+      env.adminRequireMfa &&
+      session.user.role === UserRole.ADMIN &&
+      !session.user.mfaEnabled &&
+      !options.allowMfaPending
+    ) {
+      return next(
+        new AppError(
+          403,
+          'MFA_SETUP_REQUIRED',
+          'Tài khoản Quản trị viên bắt buộc thiết lập MFA trước khi sử dụng hệ thống.'
+        )
+      );
+    }
+
+    // Throttled touch of lastActiveAt
+    if (now - session.lastActiveAt.getTime() >= LAST_ACTIVE_TOUCH_INTERVAL_MS) {
+      await prisma.session
+        .update({
+          where: { id: session.id },
+          data: { lastActiveAt: new Date(now) },
+        })
+        .catch(() => {});
+    }
+
     req.user = serializeUser(session.user);
     req.sessionRecord = {
       id: session.id,
       userId: session.userId,
       csrfToken: session.csrfToken,
       expiresAt: session.expiresAt,
+      lastActiveAt: session.lastActiveAt,
+      mfaPending: session.mfaPending,
+      mfaAttempts: session.mfaAttempts,
     };
 
     return next();
   } catch (err) {
     return next(err);
   }
+}
+
+export function requireAuth(req: Request, res: Response, next: NextFunction) {
+  return authenticateSession(req, res, next, { allowMfaPending: false });
+}
+
+export function requireAuthAllowMfaPending(req: Request, res: Response, next: NextFunction) {
+  return authenticateSession(req, res, next, { allowMfaPending: true });
 }
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
@@ -106,6 +173,12 @@ export function requireCsrf(req: Request, _res: Response, next: NextFunction) {
 
   const headerToken = req.get('x-csrf-token');
   if (!headerToken || !timingSafeEqualHex(headerToken, req.sessionRecord.csrfToken)) {
+    logSecurityEvent('CSRF_FAILED', {
+      userId: req.sessionRecord.userId,
+      method: req.method,
+      path: req.originalUrl,
+      ip: req.ip,
+    });
     return next(new ForbiddenError('CSRF token không hợp lệ hoặc bị thiếu.'));
   }
 

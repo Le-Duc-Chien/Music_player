@@ -1,10 +1,15 @@
 import { AudioFormat, Prisma, UserRole } from '@prisma/client';
 import { prisma } from '../config/prisma.js';
 import { getStorage } from '../storage/storage.factory.js';
-import { validateImageBuffer } from '../utils/fileValidation.js';
+import { validateDataUriImage, validateImageBuffer } from '../utils/fileValidation.js';
 import { BadRequestError, ForbiddenError, NotFoundError } from '../utils/errors.js';
+import { logSecurityEvent } from '../utils/securityLog.js';
 import { serializeSong } from '../utils/serializers.js';
 import type { SafeUser } from '../types/express.js';
+
+// FIND-017: Cooldown per (userId, songId) to prevent playCount manipulation spam
+const PLAY_RECORD_COOLDOWN_MS = 60_000;
+const lastPlayRecordMap = new Map<string, number>();
 
 async function validateAlbumAccess(actor: SafeUser, albumId: string | null | undefined) {
   if (!albumId) return;
@@ -110,6 +115,11 @@ export const songService = {
   ) {
     await validateAlbumAccess(actor, data.albumId);
 
+    const validatedCover =
+      data.coverPath && data.coverPath.trim() !== ''
+        ? await validateDataUriImage(data.coverPath)
+        : null;
+
     const created = await prisma.song.create({
       data: {
         title: data.title,
@@ -120,7 +130,7 @@ export const songService = {
         format: data.format ?? AudioFormat.MP3,
         fileName: data.fileName ?? '',
         fileSize: data.fileSize ?? 0,
-        coverPath: data.coverPath ?? null,
+        coverPath: validatedCover,
         storagePath: null,
         checksum: null,
       },
@@ -150,6 +160,14 @@ export const songService = {
       await validateAlbumAccess(actor, data.albumId);
     }
 
+    let validatedCover: string | null | undefined = undefined;
+    if (data.coverPath !== undefined) {
+      validatedCover =
+        data.coverPath && data.coverPath.trim() !== ''
+          ? await validateDataUriImage(data.coverPath)
+          : null;
+    }
+
     const updated = await prisma.song.update({
       where: { id: songId },
       data: {
@@ -158,7 +176,7 @@ export const songService = {
         ...(data.albumId !== undefined ? { albumId: data.albumId } : {}),
         ...(data.duration !== undefined ? { duration: data.duration } : {}),
         ...(data.format !== undefined ? { format: data.format } : {}),
-        ...(data.coverPath !== undefined ? { coverPath: data.coverPath } : {}),
+        ...(validatedCover !== undefined ? { coverPath: validatedCover } : {}),
       },
     });
     return serializeSong(updated);
@@ -199,17 +217,25 @@ export const songService = {
     };
   },
 
-  async recordPlay(_actor: SafeUser, songId: string) {
+  async recordPlay(actor: SafeUser, songId: string) {
     const song = await prisma.song.findUnique({ where: { id: songId } });
     if (!song || song.isDeleted) {
       throw new NotFoundError('Không tìm thấy bài hát.');
     }
 
+    const key = `${actor.id}:${songId}`;
+    const now = Date.now();
+    const lastRecorded = lastPlayRecordMap.get(key);
+    if (lastRecorded && now - lastRecorded < PLAY_RECORD_COOLDOWN_MS) {
+      return serializeSong(song);
+    }
+    lastPlayRecordMap.set(key, now);
+
     const updated = await prisma.song.update({
       where: { id: songId },
       data: {
         playCount: { increment: 1 },
-        lastPlayedAt: new Date(),
+        lastPlayedAt: new Date(now),
       },
     });
     return serializeSong(updated);
@@ -340,6 +366,11 @@ export const songService = {
           await storage.deleteKey(existing.manualCoverPath).catch(() => {});
         }
       }
+
+      logSecurityEvent('SONG_PERMANENT_DELETE', {
+        actorUserId: actor.id,
+        songId,
+      });
 
       return { permanent: true };
     }

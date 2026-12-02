@@ -66,7 +66,12 @@ interface AuthContextValue {
   isAuthLoading: boolean;
   isAuthenticated: boolean;
   isAdmin: boolean;
-  login: (username: string, password: string) => Promise<{ ok: boolean; error?: string }>;
+  mfaRequired: boolean;
+  login: (
+    username: string,
+    password: string
+  ) => Promise<{ ok: boolean; mfaRequired?: boolean; error?: string }>;
+  verifyMfa: (code: string) => Promise<{ ok: boolean; error?: string }>;
   logout: () => Promise<void>;
   refreshUsers: () => Promise<void>;
   updateProfile: (input: UpdateProfileInput) => Promise<void>;
@@ -86,6 +91,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
   const [accounts, setAccounts] = useState<AuthUser[]>([]);
   const [isAuthLoading, setIsAuthLoading] = useState(true);
+  const [mfaRequired, setMfaRequired] = useState(false);
 
   const isAdmin = currentUser?.role === 'admin';
 
@@ -109,16 +115,26 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     let active = true;
     (async () => {
       try {
-        const res = await apiRequest<{ user: ServerUserDto; csrfToken: string }>('/auth/me', {
+        const res = await apiRequest<{
+          user: ServerUserDto | null;
+          mfaRequired?: boolean;
+          csrfToken: string;
+        }>('/auth/me', {
           skipAuthExpiredEvent: true,
         });
         if (!active) return;
         setCsrfToken(res.csrfToken);
-        const mapped = mapServerUser(res.user);
-        setCurrentUser(mapped);
+        if (res.mfaRequired || !res.user) {
+          setMfaRequired(Boolean(res.mfaRequired));
+          setCurrentUser(null);
+        } else {
+          setMfaRequired(false);
+          setCurrentUser(mapServerUser(res.user));
+        }
       } catch {
         if (!active) return;
         setCsrfToken(null);
+        setMfaRequired(false);
         setCurrentUser(null);
       } finally {
         if (active) setIsAuthLoading(false);
@@ -156,14 +172,27 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [showToast]);
 
   const login = useCallback(
-    async (username: string, password: string): Promise<{ ok: boolean; error?: string }> => {
+    async (
+      username: string,
+      password: string
+    ): Promise<{ ok: boolean; mfaRequired?: boolean; error?: string }> => {
       try {
-        const res = await apiRequest<{ user: ServerUserDto; csrfToken: string }>('/auth/login', {
+        const res = await apiRequest<{
+          user: ServerUserDto | null;
+          mfaRequired?: boolean;
+          csrfToken: string;
+        }>('/auth/login', {
           method: 'POST',
           body: { username, password },
           skipAuthExpiredEvent: true,
         });
         setCsrfToken(res.csrfToken);
+        if (res.mfaRequired || !res.user) {
+          setMfaRequired(true);
+          setCurrentUser(null);
+          return { ok: true, mfaRequired: true };
+        }
+        setMfaRequired(false);
         const mapped = mapServerUser(res.user);
         setCurrentUser(mapped);
 
@@ -175,9 +204,38 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
               ? 'Đã đăng nhập với quyền Quản trị viên (Admin).'
               : 'Đã kết nối không gian nghe nhạc cá nhân.',
         });
-        return { ok: true };
+        return { ok: true, mfaRequired: false };
       } catch (err) {
         const msg = err instanceof ApiError ? err.message : 'Không thể kết nối đến máy chủ.';
+        return { ok: false, error: msg };
+      }
+    },
+    [showToast]
+  );
+
+  const verifyMfa = useCallback(
+    async (code: string): Promise<{ ok: boolean; error?: string }> => {
+      try {
+        const res = await apiRequest<{ user: ServerUserDto; csrfToken: string }>(
+          '/auth/mfa/verify',
+          {
+            method: 'POST',
+            body: { code },
+            skipAuthExpiredEvent: true,
+          }
+        );
+        setCsrfToken(res.csrfToken);
+        setMfaRequired(false);
+        const mapped = mapServerUser(res.user);
+        setCurrentUser(mapped);
+        showToast({
+          type: 'success',
+          title: `Xin chào, ${mapped.displayName}!`,
+          message: 'Đã xác thực hai lớp (MFA) thành công.',
+        });
+        return { ok: true };
+      } catch (err) {
+        const msg = err instanceof ApiError ? err.message : 'Mã MFA không chính xác.';
         return { ok: false, error: msg };
       }
     },
@@ -191,6 +249,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // Clear local state regardless
     } finally {
       setCsrfToken(null);
+      setMfaRequired(false);
       setCurrentUser(null);
       setAccounts([]);
       showToast({
@@ -381,7 +440,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         isAuthLoading,
         isAuthenticated: Boolean(currentUser),
         isAdmin,
+        mfaRequired,
         login,
+        verifyMfa,
         logout,
         refreshUsers,
         updateProfile,

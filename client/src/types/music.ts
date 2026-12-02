@@ -138,7 +138,8 @@ export type ShareTargetType = 'SONG' | 'PLAYLIST';
 
 export interface ShareLinkItem {
   id: string;
-  token: string;
+  token?: string;
+  tokenPrefix?: string;
   targetType: ShareTargetType;
   songId: string | null;
   playlistId: string | null;

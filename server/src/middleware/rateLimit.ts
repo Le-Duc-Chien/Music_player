@@ -15,6 +15,34 @@ export const loginRateLimiter = rateLimit({
   },
 });
 
+export const mfaVerifyRateLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  limit: env.isTest ? 1000 : 8,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  message: {
+    success: false,
+    error: {
+      code: 'RATE_LIMITED',
+      message: 'Quá nhiều lần xác minh mã MFA. Vui lòng thử lại sau 15 phút.',
+    },
+  },
+});
+
+export const passwordChangeRateLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  limit: env.isTest ? 1000 : 5,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  message: {
+    success: false,
+    error: {
+      code: 'RATE_LIMITED',
+      message: 'Quá nhiều yêu cầu đổi mật khẩu. Vui lòng thử lại sau 15 phút.',
+    },
+  },
+});
+
 export const apiRateLimiter = rateLimit({
   windowMs: 60 * 1000, // 1 minute
   limit: env.isTest ? 5000 : 200,

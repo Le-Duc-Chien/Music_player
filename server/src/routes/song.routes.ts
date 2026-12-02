@@ -1,6 +1,7 @@
-import { Router } from 'express';
+import { Router, type NextFunction, type Request, type Response } from 'express';
 import { UserRole } from '@prisma/client';
 import { z } from 'zod';
+import { prisma } from '../config/prisma.js';
 import { songController } from '../controllers/song.controller.js';
 import { requireAuth, requireCsrf, requireRole } from '../middleware/auth.js';
 import {
@@ -9,6 +10,7 @@ import {
   uploadRateLimiter,
 } from '../middleware/upload.js';
 import { validateBody, validateParams, validateQuery } from '../middleware/validate.js';
+import { ForbiddenError, NotFoundError } from '../utils/errors.js';
 import {
   createSongSchema,
   listSongsQuerySchema,
@@ -19,6 +21,27 @@ import { uuidParamSchema } from '../validators/user.validator.js';
 const assignAlbumSchema = z.object({
   albumId: z.string().uuid('albumId phải là UUID hợp lệ').nullable(),
 });
+
+/**
+ * FIND-011: Verify song ownership BEFORE multer buffers up to 5MB into RAM.
+ */
+async function requireSongOwnershipOrAdmin(req: Request, _res: Response, next: NextFunction) {
+  try {
+    const song = await prisma.song.findUnique({
+      where: { id: String(req.params.id) },
+      select: { id: true, ownerId: true },
+    });
+    if (!song) {
+      return next(new NotFoundError('Không tìm thấy bài hát.'));
+    }
+    if (req.user!.role !== UserRole.ADMIN && song.ownerId !== req.user!.id) {
+      return next(new ForbiddenError('Bạn không có quyền thay ảnh bìa bài hát này.'));
+    }
+    return next();
+  } catch (err) {
+    return next(err);
+  }
+}
 
 export const songRouter = Router();
 
@@ -87,6 +110,7 @@ songRouter.post(
   uploadRateLimiter,
   requireCsrf,
   validateParams(uuidParamSchema),
+  requireSongOwnershipOrAdmin,
   coverUploadMiddleware.single('cover'),
   songController.uploadCover
 );

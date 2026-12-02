@@ -1,10 +1,10 @@
 # ==============================================================================
-# My Music Frontend + Caddy Reverse Proxy — Multi-Stage Production Dockerfile
-# Stage 1: Build static React + Vite SPA
-# Stage 2: Serve SPA & reverse-proxy /api/* via Caddy 2 (Automatic HTTPS)
+# My Music Frontend + Caddy Reverse Proxy — Hardened Multi-Stage Dockerfile
+# - Pinned base images (node:22.14-alpine, caddy:2.9.1-alpine)
+# - Runs Caddy as non-root user (uid 1000) with minimal NET_BIND_SERVICE cap
 # ==============================================================================
 
-FROM node:22-alpine AS builder
+FROM node:22.14-alpine AS builder
 WORKDIR /app
 
 ARG VITE_API_BASE_URL=/api
@@ -19,9 +19,16 @@ COPY public ./public
 
 RUN npm run build
 
-FROM caddy:2-alpine AS runner
+FROM caddy:2.9.1-alpine AS runner
 
-COPY --from=builder /app/dist /srv/www
+RUN addgroup -g 1000 -S caddyuser \
+    && adduser -u 1000 -S caddyuser -G caddyuser \
+    && mkdir -p /srv/www /data/logs /config \
+    && chown -R caddyuser:caddyuser /srv/www /data /config
+
+COPY --from=builder --chown=caddyuser:caddyuser /app/dist /srv/www
+
+USER caddyuser
 
 EXPOSE 80 443 443/udp
 

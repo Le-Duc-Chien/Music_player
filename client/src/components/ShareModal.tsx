@@ -10,6 +10,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { Modal } from './Modal';
+import { useAuth } from '../contexts/AuthContext';
 import { useMusic } from '../hooks/useMusic';
 import type { ShareTargetType } from '../types/music';
 import { formatDateShort } from '../utils/format';
@@ -34,12 +35,17 @@ const EXPIRY_OPTIONS: { label: string; hours: number | null }[] = [
 ];
 
 export function ShareModal({ target, onClose }: ShareModalProps) {
+  const { isAdmin } = useAuth();
   const { shareLinks, createShareLink, toggleShareLink, revokeShareLink } = useMusic();
   const [selectedHours, setSelectedHours] = useState<number | null>(24 * 7);
   const [isCreating, setIsCreating] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   if (!target) return null;
+
+  const availableExpiryOptions = isAdmin
+    ? EXPIRY_OPTIONS
+    : EXPIRY_OPTIONS.filter((opt) => opt.hours !== null);
 
   const targetLinks = shareLinks.filter((link) =>
     target.type === 'SONG' ? link.songId === target.id : link.playlistId === target.id
@@ -74,7 +80,7 @@ export function ShareModal({ target, onClose }: ShareModalProps) {
         playlistId: target.type === 'PLAYLIST' ? target.id : undefined,
         expiresInHours: selectedHours,
       });
-      if (created) {
+      if (created && created.token) {
         void handleCopy(created.id, created.token);
       }
     } finally {
@@ -113,7 +119,7 @@ export function ShareModal({ target, onClose }: ShareModalProps) {
               aria-label="Thời hạn hiệu lực"
               className="rounded-lg border border-white/10 bg-[#242424] px-2.5 py-1.5 text-xs font-medium text-white outline-none focus:border-[#1DB954]"
             >
-              {EXPIRY_OPTIONS.map((opt) => (
+              {availableExpiryOptions.map((opt) => (
                 <option key={opt.label} value={opt.hours === null ? 'never' : String(opt.hours)}>
                   {opt.label}
                 </option>
@@ -181,32 +187,40 @@ export function ShareModal({ target, onClose }: ShareModalProps) {
                       <input
                         type="text"
                         readOnly
-                        value={buildShareUrl(link.token)}
+                        value={
+                          link.token
+                            ? buildShareUrl(link.token)
+                            : `${window.location.origin}/share/${link.tokenPrefix ?? '••••••••'}•••••••• (đã mã hóa)`
+                        }
                         className="min-w-0 flex-1 rounded-lg border border-white/10 bg-[#1d1d1d] px-2.5 py-1.5 font-mono text-[11px] text-[#B3B3B3] outline-none"
                       />
                       {!isRevoked && (
                         <>
-                          <button
-                            type="button"
-                            onClick={() => void handleCopy(link.id, link.token)}
-                            title="Sao chép liên kết"
-                            className="inline-flex h-8 items-center gap-1 rounded-lg bg-white/10 px-2.5 text-xs font-semibold text-white hover:bg-white/20"
-                          >
-                            {copiedId === link.id ? (
-                              <Check className="h-3.5 w-3.5 text-[#1DB954]" />
-                            ) : (
-                              <Copy className="h-3.5 w-3.5" />
-                            )}
-                          </button>
-                          <a
-                            href={buildShareUrl(link.token)}
-                            target="_blank"
-                            rel="noreferrer"
-                            title="Mở trang chia sẻ"
-                            className="inline-flex h-8 items-center rounded-lg bg-white/10 px-2 text-white hover:bg-white/20"
-                          >
-                            <ExternalLink className="h-3.5 w-3.5" />
-                          </a>
+                          {link.token && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => void handleCopy(link.id, link.token!)}
+                                title="Sao chép liên kết"
+                                className="inline-flex h-8 items-center gap-1 rounded-lg bg-white/10 px-2.5 text-xs font-semibold text-white hover:bg-white/20"
+                              >
+                                {copiedId === link.id ? (
+                                  <Check className="h-3.5 w-3.5 text-[#1DB954]" />
+                                ) : (
+                                  <Copy className="h-3.5 w-3.5" />
+                                )}
+                              </button>
+                              <a
+                                href={buildShareUrl(link.token)}
+                                target="_blank"
+                                rel="noreferrer"
+                                title="Mở trang chia sẻ"
+                                className="inline-flex h-8 items-center rounded-lg bg-white/10 px-2 text-white hover:bg-white/20"
+                              >
+                                <ExternalLink className="h-3.5 w-3.5" />
+                              </a>
+                            </>
+                          )}
                           <button
                             type="button"
                             onClick={() => void toggleShareLink(link.id, !link.isActive)}

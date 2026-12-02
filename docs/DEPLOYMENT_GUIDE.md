@@ -13,18 +13,24 @@ Internet (HTTPS 443 / HTTP 80)
   ▼
 Oracle Cloud Always Free VM (Ubuntu 24.04 LTS — ARM64 Ampere A1 hoặc AMD64 Micro)
   │
-  ├── Docker Container: mymusic-caddy (Caddy 2 + Static React SPA)
+  ├── Docker Container: mymusic-caddy (Caddy 2.9.1 — non-root uid 1000, read_only, cap_drop ALL + NET_BIND_SERVICE)
   │     ├── Ports public: 80, 443 (TCP/UDP) — Automatic HTTPS Let's Encrypt
   │     ├── Phục vụ React SPA (/srv/www) + hỗ trợ client routing /share/:token
-  │     └── Reverse proxy /api/* -> backend:3001 (flush_interval -1 cho HTTP Range 206)
+  │     ├── Access log tự động redact token trên /api/shares/* và /share/*
+  │     └── Reverse proxy /api/* -> backend:3001 (512MB chỉ cho upload, 4MB cho API thường, flush_interval -1 cho Range 206)
   │
-  ├── Docker Container: mymusic-backend (Node.js 22 Alpine — non-root uid 1001)
+  ├── Docker Job (one-shot): mymusic-migrate (target: migrator, locked Prisma CLI)
+  │     └── Chạy `./node_modules/.bin/prisma migrate deploy` bằng role DDL `mymusic` (KHÔNG dùng `npx` runtime)
+  │
+  ├── Docker Container: mymusic-backend (Node.js 22.14 Alpine — non-root uid 1001, read_only, cap_drop ALL)
   │     ├── Internal network only (KHÔNG public port 3001)
-  │     ├── Tự chạy `prisma migrate deploy` an toàn khi khởi động (KHÔNG seed)
+  │     ├── Kết nối PostgreSQL bằng role ít quyền nhất `mymusic_app` (DML-only, KHÔNG SUPERUSER)
+  │     ├── Bắt buộc `MFA_ENCRYPTION_KEY` (>= 32 ký tự) & `ADMIN_REQUIRE_MFA=true`
   │     └── Bind-mount Cloud Block Volume: /srv/mymusic/storage
   │
-  ├── Docker Container: mymusic-postgres (PostgreSQL 17 Alpine)
+  ├── Docker Container: mymusic-postgres (PostgreSQL 17.4 Alpine, cap_drop ALL + minimal caps)
   │     ├── Internal network only (KHÔNG public port 5432)
+  │     ├── Init script `deploy/postgres-init/01-create-app-role.sh` tạo role `mymusic_app`
   │     └── Persistent Docker Volume: mymusic_pgdata
   │
   └── OCI Cloud Block Volume (mounted at /srv/mymusic/storage)

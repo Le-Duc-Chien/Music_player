@@ -1,13 +1,16 @@
-import { AudioFormat, ShareTargetType, type Song } from '@prisma/client';
+import { AudioFormat, ShareTargetType, UserRole, type Song } from '@prisma/client';
 import { prisma } from '../config/prisma.js';
+import { env } from '../config/env.js';
 import { getStorage } from '../storage/storage.factory.js';
-import { generateRandomToken } from '../utils/crypto.js';
+import { generateRandomToken, sha256 } from '../utils/crypto.js';
 import {
   BadRequestError,
   ForbiddenError,
   GoneError,
   NotFoundError,
 } from '../utils/errors.js';
+import { logSecurityEvent } from '../utils/securityLog.js';
+import { isSafeStoredCoverUri } from '../utils/serializers.js';
 import type { SafeUser } from '../types/express.js';
 
 const EXT_TO_MIME: Record<string, string> = {
@@ -24,28 +27,58 @@ const FORMAT_TO_AUDIO_MIME: Record<AudioFormat, string> = {
   M4A: 'audio/mp4',
 };
 
-function computeExpiresAt(input: {
-  expiresInHours?: number | null;
-  expiresAt?: string | null;
-}): Date | null | undefined {
+function computeExpiresAt(
+  actor: SafeUser,
+  input: {
+    expiresInHours?: number | null;
+    expiresAt?: string | null;
+  },
+  isCreate: boolean
+): Date | null | undefined {
+  const isMember = actor.role !== UserRole.ADMIN;
+  const maxMemberMs = env.MAX_MEMBER_SHARE_TTL_HOURS * 3600 * 1000;
+
   if (input.expiresAt === null || input.expiresInHours === null) {
+    if (isMember) {
+      throw new BadRequestError(
+        `Tài khoản thành viên bắt buộc đặt thời hạn cho liên kết chia sẻ (tối đa ${env.MAX_MEMBER_SHARE_TTL_HOURS} giờ).`
+      );
+    }
     return null;
   }
+
   if (input.expiresAt !== undefined) {
     const parsed = new Date(input.expiresAt);
     if (Number.isNaN(parsed.getTime()) || parsed.getTime() <= Date.now()) {
       throw new BadRequestError('Thời hạn hết hiệu lực phải nằm trong tương lai.');
     }
+    if (isMember && parsed.getTime() - Date.now() > maxMemberMs) {
+      throw new BadRequestError(
+        `Thời hạn chia sẻ của thành viên không được vượt quá ${env.MAX_MEMBER_SHARE_TTL_HOURS} giờ.`
+      );
+    }
     return parsed;
   }
+
   if (input.expiresInHours !== undefined) {
+    if (isMember && input.expiresInHours > env.MAX_MEMBER_SHARE_TTL_HOURS) {
+      throw new BadRequestError(
+        `Thời hạn chia sẻ của thành viên không được vượt quá ${env.MAX_MEMBER_SHARE_TTL_HOURS} giờ.`
+      );
+    }
     return new Date(Date.now() + input.expiresInHours * 3600 * 1000);
   }
+
+  // On creation for MEMBER, default to safe bounded TTL instead of never-expiring
+  if (isCreate && isMember) {
+    return new Date(Date.now() + env.DEFAULT_MEMBER_SHARE_TTL_HOURS * 3600 * 1000);
+  }
+
   return undefined;
 }
 
 function serializePublicSong(
-  token: string,
+  rawToken: string,
   song: Song & { album?: { name: string } | null }
 ) {
   const hasStoredCover = Boolean(song.manualCoverPath || song.embeddedCoverPath);
@@ -58,15 +91,23 @@ function serializePublicSong(
     format: song.format,
     hasAudioFile: Boolean(song.storagePath),
     coverUrl: hasStoredCover
-      ? `/api/shares/${token}/cover/${song.id}`
-      : song.coverPath ?? null,
-    streamUrl: song.storagePath ? `/api/shares/${token}/stream/${song.id}` : null,
+      ? `/api/shares/${rawToken}/cover/${song.id}`
+      : isSafeStoredCoverUri(song.coverPath)
+        ? song.coverPath
+        : null,
+    streamUrl: song.storagePath ? `/api/shares/${rawToken}/stream/${song.id}` : null,
   };
 }
 
-async function validateActiveShareToken(token: string) {
+async function validateActiveShareToken(rawToken: string) {
+  if (!rawToken || rawToken.length < 16 || rawToken.length > 128) {
+    throw new NotFoundError('Liên kết chia sẻ không tồn tại.');
+  }
+
+  // FIND-007: Lookup by SHA-256 hash — raw token is never stored in PostgreSQL
+  const tokenHash = sha256(rawToken);
   const share = await prisma.shareLink.findUnique({
-    where: { token },
+    where: { tokenHash },
     include: {
       owner: { select: { displayName: true } },
     },
@@ -86,11 +127,17 @@ async function validateActiveShareToken(token: string) {
 }
 
 export const shareService = {
-  async listMine(actor: SafeUser) {
+  async listLinks(actor: SafeUser, scope: 'mine' | 'all' = 'mine') {
+    if (scope === 'all' && actor.role !== UserRole.ADMIN) {
+      throw new ForbiddenError('Chỉ Quản trị viên mới có quyền xem toàn bộ liên kết chia sẻ.');
+    }
+
+    const where = scope === 'all' ? {} : { ownerId: actor.id };
     const links = await prisma.shareLink.findMany({
-      where: { ownerId: actor.id },
+      where,
       orderBy: { createdAt: 'desc' },
       include: {
+        owner: { select: { id: true, username: true, displayName: true } },
         song: { select: { id: true, title: true, artist: true, isDeleted: true } },
         playlist: { select: { id: true, name: true } },
       },
@@ -98,10 +145,13 @@ export const shareService = {
 
     return links.map((link) => ({
       id: link.id,
-      token: link.token,
+      // FIND-007: Never return raw token on list queries — only safe prefix
+      tokenPrefix: link.tokenPrefix,
       targetType: link.targetType,
       songId: link.songId,
       playlistId: link.playlistId,
+      ownerId: link.ownerId,
+      ownerUsername: link.owner.username,
       targetTitle:
         link.targetType === ShareTargetType.SONG
           ? link.song?.title ?? 'Bài hát đã xóa'
@@ -128,7 +178,25 @@ export const shareService = {
       expiresAt?: string | null;
     }
   ) {
-    const expiresAt = computeExpiresAt(data);
+    // FIND-004: Enforce active share link quota for MEMBER accounts
+    if (actor.role !== UserRole.ADMIN) {
+      const now = new Date();
+      const activeCount = await prisma.shareLink.count({
+        where: {
+          ownerId: actor.id,
+          isActive: true,
+          revokedAt: null,
+          OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+        },
+      });
+      if (activeCount >= env.MAX_ACTIVE_SHARES_PER_MEMBER) {
+        throw new BadRequestError(
+          `Bạn đã đạt giới hạn tối đa ${env.MAX_ACTIVE_SHARES_PER_MEMBER} liên kết chia sẻ đang hoạt động. Vui lòng thu hồi bớt liên kết cũ.`
+        );
+      }
+    }
+
+    const expiresAt = computeExpiresAt(actor, data, true);
 
     if (data.targetType === 'SONG') {
       const song = await prisma.song.findUnique({ where: { id: data.songId } });
@@ -136,10 +204,14 @@ export const shareService = {
         throw new NotFoundError('Không tìm thấy bài hát để chia sẻ.');
       }
 
-      const token = generateRandomToken(24);
+      const rawToken = generateRandomToken(24);
+      const tokenHash = sha256(rawToken);
+      const tokenPrefix = rawToken.slice(0, 8);
+
       const created = await prisma.shareLink.create({
         data: {
-          token,
+          tokenHash,
+          tokenPrefix,
           targetType: ShareTargetType.SONG,
           songId: song.id,
           ownerId: actor.id,
@@ -148,9 +220,18 @@ export const shareService = {
         },
       });
 
+      logSecurityEvent('SHARE_CREATED', {
+        actorUserId: actor.id,
+        shareId: created.id,
+        tokenPrefix,
+        targetType: 'SONG',
+      });
+
       return {
         id: created.id,
-        token: created.token,
+        // Raw token returned ONCE upon creation
+        token: rawToken,
+        tokenPrefix: created.tokenPrefix,
         targetType: created.targetType,
         songId: created.songId,
         playlistId: null,
@@ -175,10 +256,14 @@ export const shareService = {
       throw new ForbiddenError('Bạn chỉ có thể chia sẻ playlist do chính mình tạo.');
     }
 
-    const token = generateRandomToken(24);
+    const rawToken = generateRandomToken(24);
+    const tokenHash = sha256(rawToken);
+    const tokenPrefix = rawToken.slice(0, 8);
+
     const created = await prisma.shareLink.create({
       data: {
-        token,
+        tokenHash,
+        tokenPrefix,
         targetType: ShareTargetType.PLAYLIST,
         playlistId: playlist.id,
         ownerId: actor.id,
@@ -187,9 +272,17 @@ export const shareService = {
       },
     });
 
+    logSecurityEvent('SHARE_CREATED', {
+      actorUserId: actor.id,
+      shareId: created.id,
+      tokenPrefix,
+      targetType: 'PLAYLIST',
+    });
+
     return {
       id: created.id,
-      token: created.token,
+      token: rawToken,
+      tokenPrefix: created.tokenPrefix,
       targetType: created.targetType,
       songId: null,
       playlistId: created.playlistId,
@@ -218,14 +311,14 @@ export const shareService = {
     if (!existing) {
       throw new NotFoundError('Không tìm thấy liên kết chia sẻ.');
     }
-    if (existing.ownerId !== actor.id) {
+    if (actor.role !== UserRole.ADMIN && existing.ownerId !== actor.id) {
       throw new ForbiddenError('Bạn không có quyền chỉnh sửa liên kết chia sẻ này.');
     }
     if (existing.revokedAt) {
       throw new BadRequestError('Liên kết chia sẻ đã bị thu hồi vĩnh viễn.');
     }
 
-    const expiresAt = computeExpiresAt(data);
+    const expiresAt = computeExpiresAt(actor, data, false);
     const updated = await prisma.shareLink.update({
       where: { id: shareId },
       data: {
@@ -236,7 +329,7 @@ export const shareService = {
 
     return {
       id: updated.id,
-      token: updated.token,
+      tokenPrefix: updated.tokenPrefix,
       targetType: updated.targetType,
       isActive: updated.isActive,
       expiresAt: updated.expiresAt,
@@ -250,7 +343,8 @@ export const shareService = {
     if (!existing) {
       throw new NotFoundError('Không tìm thấy liên kết chia sẻ.');
     }
-    if (existing.ownerId !== actor.id) {
+    // FIND-004: Both owner and ADMIN can revoke share links
+    if (actor.role !== UserRole.ADMIN && existing.ownerId !== actor.id) {
       throw new ForbiddenError('Bạn không có quyền thu hồi liên kết chia sẻ này.');
     }
 
@@ -263,11 +357,18 @@ export const shareService = {
       },
     });
 
+    logSecurityEvent('SHARE_REVOKED', {
+      actorUserId: actor.id,
+      shareId,
+      tokenPrefix: existing.tokenPrefix,
+      byAdmin: actor.role === UserRole.ADMIN && existing.ownerId !== actor.id,
+    });
+
     return { id: shareId, revoked: true, revokedAt: now };
   },
 
-  async resolvePublic(token: string) {
-    const share = await validateActiveShareToken(token);
+  async resolvePublic(rawToken: string) {
+    const share = await validateActiveShareToken(rawToken);
 
     if (share.targetType === ShareTargetType.SONG) {
       if (!share.songId) {
@@ -287,11 +388,11 @@ export const shareService = {
       });
 
       return {
-        token: share.token,
+        token: rawToken,
         targetType: 'SONG' as const,
         sharedBy: share.owner.displayName,
         expiresAt: share.expiresAt,
-        song: serializePublicSong(token, song),
+        song: serializePublicSong(rawToken, song),
       };
     }
 
@@ -323,7 +424,7 @@ export const shareService = {
     });
 
     return {
-      token: share.token,
+      token: rawToken,
       targetType: 'PLAYLIST' as const,
       sharedBy: share.owner.displayName,
       expiresAt: share.expiresAt,
@@ -331,16 +432,16 @@ export const shareService = {
         id: playlist.id,
         name: playlist.name,
         description: playlist.description,
-        coverPath: playlist.coverPath,
+        coverPath: isSafeStoredCoverUri(playlist.coverPath) ? playlist.coverPath : null,
         accentColor: playlist.accentColor,
         songCount: playlist.items.length,
-        songs: playlist.items.map((item) => serializePublicSong(token, item.song)),
+        songs: playlist.items.map((item) => serializePublicSong(rawToken, item.song)),
       },
     };
   },
 
-  async resolveAuthorizedSongForShare(token: string, songId: string) {
-    const share = await validateActiveShareToken(token);
+  async resolveAuthorizedSongForShare(rawToken: string, songId: string) {
+    const share = await validateActiveShareToken(rawToken);
 
     if (share.targetType === ShareTargetType.SONG) {
       if (share.songId !== songId) {
@@ -370,8 +471,8 @@ export const shareService = {
     return song;
   },
 
-  async getPublicStreamInfo(token: string, songId: string) {
-    const song = await this.resolveAuthorizedSongForShare(token, songId);
+  async getPublicStreamInfo(rawToken: string, songId: string) {
+    const song = await this.resolveAuthorizedSongForShare(rawToken, songId);
     if (!song.storagePath) {
       throw new NotFoundError('Bài hát này chưa có file âm thanh trên lưu trữ.');
     }
@@ -390,8 +491,8 @@ export const shareService = {
     };
   },
 
-  async getPublicCover(token: string, songId: string) {
-    const song = await this.resolveAuthorizedSongForShare(token, songId);
+  async getPublicCover(rawToken: string, songId: string) {
+    const song = await this.resolveAuthorizedSongForShare(rawToken, songId);
     const key = song.manualCoverPath ?? song.embeddedCoverPath;
     if (!key) {
       throw new NotFoundError('Bài hát chưa có ảnh bìa.');

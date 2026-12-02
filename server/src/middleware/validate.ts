@@ -1,8 +1,8 @@
 import type { NextFunction, Request, Response } from 'express';
-import type { ZodTypeAny } from 'zod';
+import type { z } from 'zod';
 import { BadRequestError } from '../utils/errors.js';
 
-export function validateBody(schema: ZodTypeAny) {
+export function validateBody(schema: z.ZodType) {
   return (req: Request, _res: Response, next: NextFunction) => {
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) {
@@ -13,7 +13,7 @@ export function validateBody(schema: ZodTypeAny) {
   };
 }
 
-export function validateQuery(schema: ZodTypeAny) {
+export function validateQuery(schema: z.ZodType) {
   return (req: Request, _res: Response, next: NextFunction) => {
     const parsed = schema.safeParse(req.query);
     if (!parsed.success) {
@@ -21,12 +21,12 @@ export function validateQuery(schema: ZodTypeAny) {
         new BadRequestError('Invalid query parameters', parsed.error.flatten().fieldErrors)
       );
     }
-    Object.assign(req.query, parsed.data);
+    Object.assign(req.query, parsed.data as Record<string, unknown>);
     return next();
   };
 }
 
-export function validateParams(schema: ZodTypeAny) {
+export function validateParams(schema: z.ZodType) {
   return (req: Request, _res: Response, next: NextFunction) => {
     const parsed = schema.safeParse(req.params);
     if (!parsed.success) {
@@ -34,7 +34,7 @@ export function validateParams(schema: ZodTypeAny) {
         new BadRequestError('Invalid route parameters', parsed.error.flatten().fieldErrors)
       );
     }
-    req.params = parsed.data;
+    req.params = parsed.data as Record<string, string>;
     return next();
   };
 }

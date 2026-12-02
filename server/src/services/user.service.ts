@@ -1,7 +1,11 @@
 import { Prisma, UserRole, UserStatus } from '@prisma/client';
 import { prisma } from '../config/prisma.js';
+import { getStorage } from '../storage/storage.factory.js';
 import { hashPassword } from '../utils/crypto.js';
 import { BadRequestError, ConflictError, NotFoundError } from '../utils/errors.js';
+import { validateDataUriImage } from '../utils/fileValidation.js';
+import { assertStrongPassword } from '../utils/passwordPolicy.js';
+import { logSecurityEvent } from '../utils/securityLog.js';
 import { serializeUser } from '../utils/serializers.js';
 
 export const userService = {
@@ -26,6 +30,15 @@ export const userService = {
     const existing = await prisma.user.findUnique({ where: { id: userId } });
     if (!existing) throw new NotFoundError('Không tìm thấy người dùng.');
 
+    // FIND-003: Strictly validate inline avatar Data URI (magic bytes, MIME, pixel bounds)
+    let validatedAvatar: string | null | undefined = undefined;
+    if (data.avatar !== undefined) {
+      validatedAvatar =
+        data.avatar && data.avatar.trim() !== ''
+          ? await validateDataUriImage(data.avatar)
+          : null;
+    }
+
     const mergedPlayback = data.playbackSettings
       ? {
           ...((existing.playbackSettings as Record<string, unknown>) ?? {}),
@@ -38,7 +51,7 @@ export const userService = {
       data: {
         ...(data.displayName !== undefined ? { displayName: data.displayName } : {}),
         ...(data.bio !== undefined ? { bio: data.bio } : {}),
-        ...(data.avatar !== undefined ? { avatar: data.avatar } : {}),
+        ...(validatedAvatar !== undefined ? { avatar: validatedAvatar } : {}),
         ...(data.avatarColor !== undefined ? { avatarColor: data.avatarColor } : {}),
         ...(data.accentColor !== undefined ? { accentColor: data.accentColor } : {}),
         ...(data.compactMode !== undefined ? { compactMode: data.compactMode } : {}),
@@ -93,6 +106,12 @@ export const userService = {
     avatarColor?: string;
     accentColor?: string;
   }) {
+    // FIND-005: Enforce role-aware password policy (8+ MEMBER, 12+ ADMIN, reject common passwords)
+    assertStrongPassword(input.password, input.role, {
+      username: input.username,
+      email: input.email,
+    });
+
     const existing = await prisma.user.findFirst({
       where: {
         OR: [{ username: input.username }, { email: input.email }],
@@ -118,6 +137,11 @@ export const userService = {
       },
     });
 
+    logSecurityEvent('USER_CREATED', {
+      targetUserId: created.id,
+      role: created.role,
+    });
+
     return serializeUser(created);
   },
 
@@ -132,6 +156,18 @@ export const userService = {
       where: { id: targetUserId },
       data: { role },
     });
+
+    // FIND-008: Revoke active sessions when a user's privilege level changes
+    if (existing.role !== role) {
+      await prisma.session.deleteMany({ where: { userId: targetUserId } });
+      logSecurityEvent('USER_ROLE_CHANGED', {
+        actorUserId,
+        targetUserId,
+        fromRole: existing.role,
+        toRole: role,
+      });
+    }
+
     return serializeUser(updated);
   },
 
@@ -152,6 +188,12 @@ export const userService = {
       await prisma.session.deleteMany({ where: { userId: targetUserId } });
     }
 
+    logSecurityEvent('USER_STATUS_CHANGED', {
+      actorUserId,
+      targetUserId,
+      status,
+    });
+
     return serializeUser(updated);
   },
 
@@ -162,6 +204,34 @@ export const userService = {
     const existing = await prisma.user.findUnique({ where: { id: targetUserId } });
     if (!existing) throw new NotFoundError('Không tìm thấy tài khoản.');
 
+    // FIND-017: Collect physical storage keys before cascade deletion so no orphan files remain
+    const ownedSongs = await prisma.song.findMany({
+      where: { ownerId: targetUserId },
+      select: { storagePath: true, embeddedCoverPath: true, manualCoverPath: true },
+    });
+
     await prisma.user.delete({ where: { id: targetUserId } });
+
+    const storage = getStorage();
+    for (const s of ownedSongs) {
+      if (s.storagePath) {
+        const refs = await prisma.song.count({ where: { storagePath: s.storagePath } });
+        if (refs === 0) await storage.deleteKey(s.storagePath).catch(() => {});
+      }
+      if (s.embeddedCoverPath) {
+        const refs = await prisma.song.count({ where: { embeddedCoverPath: s.embeddedCoverPath } });
+        if (refs === 0) await storage.deleteKey(s.embeddedCoverPath).catch(() => {});
+      }
+      if (s.manualCoverPath) {
+        const refs = await prisma.song.count({ where: { manualCoverPath: s.manualCoverPath } });
+        if (refs === 0) await storage.deleteKey(s.manualCoverPath).catch(() => {});
+      }
+    }
+
+    logSecurityEvent('USER_DELETED', {
+      actorUserId,
+      targetUserId,
+      cleanedSongs: ownedSongs.length,
+    });
   },
 };

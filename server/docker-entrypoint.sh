@@ -1,8 +1,7 @@
 #!/bin/sh
 set -e
 
-echo "[my-music-server] Running Prisma migrations (migrate deploy — non-destructive)..."
-npx prisma migrate deploy
-
-echo "[my-music-server] Starting production API server..."
+# Migrations are executed by the dedicated 'migrate' job using the locked Prisma CLI
+# (never via runtime `npx` downloads inside application replicas — FIND-002).
+echo "[my-music-server] Starting hardened production API server..."
 exec "$@"

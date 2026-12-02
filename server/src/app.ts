@@ -18,7 +18,7 @@ export function createApp() {
   // Security headers (Helmet + compatible CSP for API & media streaming)
   app.use(
     helmet({
-      crossOriginResourcePolicy: { policy: 'cross-origin' },
+      crossOriginResourcePolicy: { policy: env.isProduction ? 'same-origin' : 'cross-origin' },
       frameguard: { action: 'deny' },
       referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
       hsts: env.isProduction

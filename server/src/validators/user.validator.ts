@@ -15,7 +15,7 @@ const playbackSettingsSchema = z.object({
 export const updateMeSchema = z.object({
   displayName: z.string().trim().min(1).max(80).optional(),
   bio: z.string().trim().max(300).optional(),
-  avatar: z.string().max(2_000_000).nullable().optional(),
+  avatar: z.string().max(360_000).nullable().optional(),
   avatarColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
   accentColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
   compactMode: z.boolean().optional(),
@@ -29,7 +29,7 @@ export const adminCreateUserSchema = z.object({
     .toLowerCase()
     .regex(/^[a-z0-9_.-]{3,32}$/, 'Username gồm 3-32 ký tự chữ thường, số, _, ., -'),
   email: z.string().trim().toLowerCase().email('Email không hợp lệ').max(255),
-  password: z.string().min(6, 'Mật khẩu tối thiểu 6 ký tự').max(200),
+  password: z.string().min(8, 'Mật khẩu tối thiểu 8 ký tự (12 ký tự cho ADMIN)').max(200),
   displayName: z.string().trim().min(1, 'Tên hiển thị là bắt buộc').max(80),
   role: z.nativeEnum(UserRole).default(UserRole.MEMBER),
   avatarColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),

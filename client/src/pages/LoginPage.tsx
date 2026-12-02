@@ -14,9 +14,10 @@ import { useAuth } from '../contexts/AuthContext';
 import { MOCK_USER_ACCOUNTS } from '../services/mockUsers';
 
 export function LoginPage() {
-  const { login } = useAuth();
+  const { login, verifyMfa, mfaRequired, logout } = useAuth();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [mfaCode, setMfaCode] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -32,6 +33,20 @@ export function LoginPage() {
     setIsSubmitting(false);
     if (!result.ok) {
       setError(result.error ?? 'Đăng nhập thất bại.');
+    }
+  };
+
+  const handleMfaSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!mfaCode.trim()) {
+      setError('Vui lòng nhập mã OTP 6 chữ số hoặc mã khôi phục.');
+      return;
+    }
+    setIsSubmitting(true);
+    const result = await verifyMfa(mfaCode.trim());
+    setIsSubmitting(false);
+    if (!result.ok) {
+      setError(result.error ?? 'Xác thực MFA thất bại.');
     }
   };
 
@@ -72,6 +87,50 @@ export function LoginPage() {
             </div>
           )}
 
+          {mfaRequired ? (
+            <form onSubmit={handleMfaSubmit} className="space-y-4">
+              <div>
+                <label
+                  htmlFor="login-mfa-code"
+                  className="mb-1.5 block text-xs font-semibold tracking-wide text-[#B3B3B3] uppercase"
+                >
+                  Mã xác thực hai lớp (TOTP / Recovery Code)
+                </label>
+                <div className="relative">
+                  <ShieldCheck className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[#1DB954]" />
+                  <input
+                    id="login-mfa-code"
+                    type="text"
+                    autoComplete="one-time-code"
+                    value={mfaCode}
+                    onChange={(e) => {
+                      setMfaCode(e.target.value);
+                      if (error) setError('');
+                    }}
+                    placeholder="Nhập mã 6 số hoặc XXXX-XXXX-XXXX"
+                    className="w-full rounded-xl border border-white/10 bg-[#242424] py-2.5 pr-4 pl-10 font-mono text-sm text-white placeholder-[#727272] outline-none transition-colors focus:border-[#1DB954]"
+                  />
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                disabled={isSubmitting}
+                className="mt-2 flex w-full items-center justify-center gap-2 rounded-full bg-[#1DB954] py-3 text-sm font-bold text-black shadow-lg transition-colors hover:bg-[#1ed760] disabled:opacity-50"
+              >
+                <span>{isSubmitting ? 'Đang xác minh...' : 'Xác minh MFA'}</span>
+                <ArrowRight className="h-4 w-4 stroke-[2.5]" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void logout()}
+                className="w-full rounded-full border border-white/10 py-2 text-xs font-semibold text-[#B3B3B3] hover:bg-white/5 hover:text-white"
+              >
+                Hủy và quay lại đăng nhập
+              </button>
+            </form>
+          ) : (
           <form onSubmit={handleLoginSubmit} className="space-y-4">
             <div>
               <label
@@ -91,7 +150,7 @@ export function LoginPage() {
                     setUsername(e.target.value);
                     if (error) setError('');
                   }}
-                  placeholder="Nhập username (vd: admin, user, user2)"
+                  placeholder="Nhập tên đăng nhập hoặc email"
                   className="w-full rounded-xl border border-white/10 bg-[#242424] py-2.5 pr-4 pl-10 text-sm text-white placeholder-[#727272] outline-none transition-colors focus:border-[#1DB954]"
                 />
               </div>
@@ -138,6 +197,7 @@ export function LoginPage() {
               <ArrowRight className="h-4 w-4 stroke-[2.5]" />
             </button>
           </form>
+          )}
 
           <p className="mt-4 text-center text-[11px] text-[#727272]">
             Chưa có tài khoản? Liên hệ <span className="text-[#B3B3B3]">Quản trị viên (Admin)</span> để được cấp tài khoản.

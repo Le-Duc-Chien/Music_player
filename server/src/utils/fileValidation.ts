@@ -30,6 +30,66 @@ const ALLOWED_IMAGE_MIMES: Record<string, { ext: 'jpg' | 'png' | 'webp'; mime: s
   'image/webp': { ext: 'webp', mime: 'image/webp' },
 };
 
+const MAX_IMAGE_DIMENSION = 4096;
+const MAX_IMAGE_PIXELS = 16_777_216; // 4096 x 4096 anti-decompression-bomb guard
+export const MAX_DATA_URI_IMAGE_BYTES = 256 * 1024; // 256 KB
+
+function extractImageDimensions(
+  buffer: Buffer,
+  ext: 'jpg' | 'png' | 'webp'
+): { width: number; height: number } | null {
+  try {
+    if (ext === 'png' && buffer.length >= 24) {
+      const width = buffer.readUInt32BE(16);
+      const height = buffer.readUInt32BE(20);
+      return { width, height };
+    }
+    if (ext === 'jpg' && buffer.length >= 4 && buffer[0] === 0xff && buffer[1] === 0xd8) {
+      let offset = 2;
+      while (offset + 9 < buffer.length) {
+        if (buffer[offset] !== 0xff) break;
+        const marker = buffer[offset + 1];
+        // SOF0..SOF3, SOF5..SOF7, SOF9..SOF11, SOF13..SOF15
+        if (
+          (marker >= 0xc0 && marker <= 0xc3) ||
+          (marker >= 0xc5 && marker <= 0xc7) ||
+          (marker >= 0xc9 && marker <= 0xcb) ||
+          (marker >= 0xcd && marker <= 0xcf)
+        ) {
+          const height = buffer.readUInt16BE(offset + 5);
+          const width = buffer.readUInt16BE(offset + 7);
+          return { width, height };
+        }
+        const segLen = buffer.readUInt16BE(offset + 2);
+        if (segLen < 2) break;
+        offset += 2 + segLen;
+      }
+    }
+    if (ext === 'webp' && buffer.length >= 30 && buffer.toString('ascii', 0, 4) === 'RIFF') {
+      const chunk = buffer.toString('ascii', 12, 16);
+      if (chunk === 'VP8X' && buffer.length >= 30) {
+        const width = 1 + (buffer[24] | (buffer[25] << 8) | (buffer[26] << 16));
+        const height = 1 + (buffer[27] | (buffer[28] << 8) | (buffer[29] << 16));
+        return { width, height };
+      }
+      if (chunk === 'VP8 ' && buffer.length >= 30) {
+        const width = buffer.readUInt16LE(26) & 0x3fff;
+        const height = buffer.readUInt16LE(28) & 0x3fff;
+        return { width, height };
+      }
+      if (chunk === 'VP8L' && buffer.length >= 25) {
+        const bits = buffer.readUInt32LE(21);
+        const width = (bits & 0x3fff) + 1;
+        const height = ((bits >> 14) & 0x3fff) + 1;
+        return { width, height };
+      }
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 export interface ExtractedAudioMetadata {
   title: string;
   artist: string;
@@ -124,7 +184,53 @@ export async function validateImageBuffer(
     );
   }
 
-  return ALLOWED_IMAGE_MIMES[detected.mime];
+  const info = ALLOWED_IMAGE_MIMES[detected.mime];
+  const dims = extractImageDimensions(buffer, info.ext);
+  if (
+    dims &&
+    (dims.width <= 0 ||
+      dims.height <= 0 ||
+      dims.width > MAX_IMAGE_DIMENSION ||
+      dims.height > MAX_IMAGE_DIMENSION ||
+      dims.width * dims.height > MAX_IMAGE_PIXELS)
+  ) {
+    throw new BadRequestError(
+      `Kích thước pixel ảnh vượt quá giới hạn an toàn (tối đa ${MAX_IMAGE_DIMENSION}x${MAX_IMAGE_DIMENSION}).`
+    );
+  }
+
+  return info;
+}
+
+const DATA_URI_IMAGE_REGEX = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=\s]+)$/i;
+
+/**
+ * Strictly validates an inline image Data URI (FIND-003):
+ * - Rejects SVG, external URLs, arbitrary schemes, and oversized payloads (>256KB decoded)
+ * - Decodes base64 and verifies REAL magic bytes, MIME match, and pixel dimensions.
+ */
+export async function validateDataUriImage(dataUri: string): Promise<string> {
+  const match = DATA_URI_IMAGE_REGEX.exec(dataUri.trim());
+  if (!match) {
+    throw new BadRequestError(
+      'Ảnh không hợp lệ. Chỉ chấp nhận ảnh JPEG, PNG hoặc WebP dạng base64 (không hỗ trợ SVG hoặc URL ngoài).'
+    );
+  }
+
+  const declaredMime = match[1].toLowerCase();
+  const base64Body = match[2].replace(/\s+/g, '');
+  const estimatedBytes = Math.floor((base64Body.length * 3) / 4);
+  if (estimatedBytes > MAX_DATA_URI_IMAGE_BYTES) {
+    throw new BadRequestError('Ảnh đại diện/ảnh bìa inline vượt quá giới hạn 256 KB.');
+  }
+
+  const buffer = Buffer.from(base64Body, 'base64');
+  const validated = await validateImageBuffer(buffer, MAX_DATA_URI_IMAGE_BYTES);
+  if (validated.mime !== declaredMime) {
+    throw new BadRequestError('Nội dung ảnh thực tế không khớp với định dạng MIME khai báo.');
+  }
+
+  return `data:${validated.mime};base64,${buffer.toString('base64')}`;
 }
 
 export async function validateAndExtractAudio(

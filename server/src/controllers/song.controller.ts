@@ -1,10 +1,14 @@
+import fsPromises from 'node:fs/promises';
 import type { NextFunction, Request, Response } from 'express';
+import { env } from '../config/env.js';
 import { songService } from '../services/song.service.js';
 import { uploadService, type UploadMetadataOverride } from '../services/upload.service.js';
 import { getStorage } from '../storage/storage.factory.js';
 import { parseSingleByteRange } from '../utils/httpRange.js';
 import { BadRequestError } from '../utils/errors.js';
 import { sendError, sendSuccess } from '../utils/response.js';
+import { acquireStreamSlot } from '../utils/streamLimiter.js';
+import { uploadMetadataOverrideSchema } from '../validators/song.validator.js';
 
 export const songController = {
   async list(req: Request, res: Response, next: NextFunction) {
@@ -45,39 +49,63 @@ export const songController = {
   },
 
   async uploadSingle(req: Request, res: Response, next: NextFunction) {
+    const filesMap = req.files as Record<string, Express.Multer.File[]> | undefined;
+    const audioFile = req.file ?? filesMap?.file?.[0];
+    const coverFile = filesMap?.cover?.[0];
+
     try {
-      const filesMap = req.files as Record<string, Express.Multer.File[]> | undefined;
-      const audioFile = req.file ?? filesMap?.file?.[0];
       if (!audioFile) {
         throw new BadRequestError('Vui lòng đính kèm file âm thanh.');
       }
 
+      // FIND-011: Validate cover file size on disk BEFORE reading into RAM
       let manualCoverBuffer: Buffer | undefined;
-      const coverFile = filesMap?.cover?.[0];
       if (coverFile) {
-        const fsPromises = await import('node:fs/promises');
+        const maxCoverBytes = env.MAX_COVER_SIZE_MB * 1024 * 1024;
+        const stat = await fsPromises.stat(coverFile.path);
+        if (stat.size > maxCoverBytes) {
+          throw new BadRequestError(`Ảnh bìa vượt quá giới hạn ${env.MAX_COVER_SIZE_MB} MB.`);
+        }
         manualCoverBuffer = await fsPromises.readFile(coverFile.path);
-        await fsPromises.unlink(coverFile.path).catch(() => {});
       }
 
-      const override: UploadMetadataOverride = {
-        title: typeof req.body?.title === 'string' ? req.body.title : undefined,
-        artist: typeof req.body?.artist === 'string' ? req.body.artist : undefined,
+      // FIND-009: Strictly validate upload metadata overrides with Zod
+      const rawOverride = {
+        title:
+          typeof req.body?.title === 'string' && req.body.title.trim() !== ''
+            ? req.body.title.trim()
+            : undefined,
+        artist:
+          typeof req.body?.artist === 'string' && req.body.artist.trim() !== ''
+            ? req.body.artist.trim()
+            : undefined,
         albumId:
           typeof req.body?.albumId === 'string' && req.body.albumId.trim() !== ''
             ? req.body.albumId.trim()
             : null,
       };
+      const parsedOverride = uploadMetadataOverrideSchema.safeParse(rawOverride);
+      if (!parsedOverride.success) {
+        throw new BadRequestError(
+          'Dữ liệu metadata đính kèm không hợp lệ.',
+          parsedOverride.error.flatten().fieldErrors
+        );
+      }
 
       const created = await uploadService.processSingleUpload(
         req.user!,
         audioFile,
-        override,
+        parsedOverride.data,
         manualCoverBuffer
       );
       return sendSuccess(res, created, 201);
     } catch (err) {
       return next(err);
+    } finally {
+      // FIND-011: Always clean up temporary cover file even when audioFile is missing or errors occur
+      if (coverFile?.path) {
+        await fsPromises.unlink(coverFile.path).catch(() => {});
+      }
     }
   },
 
@@ -93,14 +121,29 @@ export const songController = {
         try {
           const parsed = JSON.parse(req.body.metadata);
           if (Array.isArray(parsed)) {
-            overrides = parsed;
+            overrides = parsed.map((item) => {
+              const check = uploadMetadataOverrideSchema.safeParse(item ?? {});
+              if (!check.success) {
+                throw new BadRequestError(
+                  'Trường metadata chứa phần tử không hợp lệ.',
+                  check.error.flatten().fieldErrors
+                );
+              }
+              return check.data;
+            });
           }
-        } catch {
+        } catch (parseErr) {
+          if (parseErr instanceof BadRequestError) throw parseErr;
           throw new BadRequestError('Trường metadata phải là JSON array hợp lệ.');
         }
       } else if (typeof req.body?.albumId === 'string' && req.body.albumId.trim()) {
-        const commonAlbumId = req.body.albumId.trim();
-        overrides = files.map(() => ({ albumId: commonAlbumId }));
+        const check = uploadMetadataOverrideSchema.safeParse({
+          albumId: req.body.albumId.trim(),
+        });
+        if (!check.success) {
+          throw new BadRequestError('albumId phải là UUID hợp lệ.');
+        }
+        overrides = files.map(() => ({ albumId: check.data.albumId }));
       }
 
       const results = await uploadService.processBatchUpload(req.user!, files, overrides);
@@ -175,16 +218,28 @@ export const songController = {
         res.setHeader('Content-Length', String(size));
       }
 
+      const releaseSlot = acquireStreamSlot(req.ip ?? 'unknown');
+      if (!releaseSlot) {
+        return sendError(
+          res,
+          429,
+          'TOO_MANY_STREAMS',
+          'Quá nhiều luồng phát nhạc đồng thời. Vui lòng thử lại sau giây lát.'
+        );
+      }
+
       const stream = storage.createReadStream(storageKey, { start, end });
 
-      // Prevent file descriptor leaks on client disconnect or abort
+      // Prevent file descriptor leaks & release concurrency slot on disconnect/end
       const cleanup = () => {
+        releaseSlot();
         if (!stream.destroyed) {
           stream.destroy();
         }
       };
       req.on('aborted', cleanup);
       res.on('close', cleanup);
+      res.on('finish', cleanup);
 
       stream.on('error', () => {
         cleanup();
